@@ -7,12 +7,15 @@ inference.
 
 - `volatility_pipeline/` — the package: data preparation (contract rolls,
   proxies, snapshots), models, evaluation and tests of predictive accuracy.
-- `Main_pipeline_xgb_lstm.ipynb` — the full pipeline. Its defaults are the
+- `A1_main.ipynb` — the full pipeline. Its defaults are the
   article's frozen specification (October 2026); `main_pipeline.ipynb`
   (GARCH family), `main_pipeline_xgb.ipynb` and `lstm_pipeline.ipynb` are
   subsets.
-- `experiments/README.md` — status of every experiment batch and how to run the
-  final experiments.
+- `experiments/README.md` — every kept run, the archive, and where runs are saved.
+- `experiments/A1_matched_evaluation/` — article A1: notebooks, package versions and
+  how to run them again.
+- `experiments/A1_matched_evaluation/figures/Article_figures.ipynb` — draws the
+  article's figures from the pinned data; the files go to `output/` next to it.
 - `CHANGELOG.md` — every change that alters results, and which earlier results
   it invalidates.
 
