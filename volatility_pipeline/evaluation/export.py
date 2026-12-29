@@ -13,7 +13,7 @@ checked) without re-running the models.
   <table>.csv          any further tables the notebook passes (coefficients,
                        residual diagnostics, DM, MCS, robustness, ...)
   run_config.json      every notebook setting, the data source and its SHA-256,
-                       the git commit (and whether the tree had uncommitted
+                       the git commit (and whether the package had uncommitted
                        changes), package versions, and the list of files written
 
 `run_directory` names the folder: one per run,
@@ -119,7 +119,14 @@ def _git(*args) -> str | None:
 
 
 def run_provenance() -> dict:
-    """When, where and with which code and packages the run was made."""
+    """
+    When, where and with which code and packages the run was made.
+
+    `git_uncommitted_changes` looks at volatility_pipeline/ only: True means the
+    code that produced the numbers differs from `git_commit`. Runs before
+    December 2026 looked at the whole repository, where the notebook being run
+    was enough to set it.
+    """
     from importlib.metadata import version, PackageNotFoundError
     pkgs = {}
     for p in _PACKAGES:
@@ -127,7 +134,7 @@ def run_provenance() -> dict:
             pkgs[p] = version(p)
         except PackageNotFoundError:
             pkgs[p] = None
-    status = _git("status", "--porcelain")
+    status = _git("status", "--porcelain", "--", "volatility_pipeline")
     return {
         "timestamp_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "python": sys.version.split()[0],

@@ -24,7 +24,7 @@ so a snapshot that was edited by hand fails loudly instead of feeding the
 models silently changed data.
 
 Relative directories are resolved against the REPOSITORY ROOT, not the folder
-the notebook happens to run in, so a notebook copied into experiments/<date>/
+the notebook happens to run in, so a notebook inside experiments/<article>/
 reads the same snapshot as the one in the root. The default directory is
 <repo>/data.
 
@@ -55,6 +55,14 @@ def resolve_repo_path(path) -> Path:
     """Absolute paths unchanged; relative ones taken from the repository root."""
     p = Path(path).expanduser()
     return p if p.is_absolute() else repo_root() / p
+
+
+def _path_in_repo(path: Path) -> str:
+    """Relative to the repository root when inside it, so run records survive a move."""
+    try:
+        return path.relative_to(repo_root()).as_posix()
+    except ValueError:
+        return str(path)
 
 
 def snapshot_path(ticker: str, start: str, end: str, directory=None) -> Path:
@@ -137,7 +145,7 @@ def load_ohlc(
                 f"DATA_SNAPSHOT='refresh' to download a new one deliberately."
             )
         df = _read(path)
-        return df, {**meta, "source": "snapshot", "path": str(path)}
+        return df, {**meta, "source": "snapshot", "path": _path_in_repo(path)}
 
     df = fetch(ticker, start, end)
     df = df[list(OHLC_COLUMNS)].astype(float)
@@ -153,7 +161,7 @@ def load_ohlc(
     meta = _write(df, path, info)
     # Read back what was written, so a run that creates the snapshot sees
     # exactly the data every later run will load from it.
-    return _read(path), {**meta, "source": "yahoo (snapshot saved)", "path": str(path)}
+    return _read(path), {**meta, "source": "yahoo (snapshot saved)", "path": _path_in_repo(path)}
 
 
 def _yfinance_version() -> str | None:
