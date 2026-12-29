@@ -14,19 +14,24 @@ prices (`<repo>/data`) and everything a run generates (`results/`, `report/`,
 
 ## Kept runs
 
-Folders are relative to `A1_matched_evaluation/results/`; notebook names leave
-out the common beginning `Main_pipeline_xgb_lstm_`.
+`Run folder` is inside the article's `results/`. For A1, `Notebook` leaves out the
+common beginning `Main_pipeline_xgb_lstm_`.
 
-| Run folder | Market | What it is | Notebook | Code | Models | Test days |
-|---|---|---|---|---|---|---|
-| `BZ=F/2026-10-11_1724_main` | Brent | main results | `final_brent` | 035eea5 | 16 | 1004 |
-| `NG=F/2026-10-11_1738_main` | Henry Hub | main results | `final_hh` | 035eea5 | 16 | 1004 |
-| `BZ=F/2026-10-17_1328_roll-drop` | Brent | robustness: contract-roll days removed | `robust_brent_rolldrop` | 4f56f53 | 16 | 956 |
-| `NG=F/2026-10-17_1348_roll-drop` | Henry Hub | robustness: contract-roll days removed | `robust_hh_rolldrop` | 4f56f53 | 16 | 956 |
-| `BZ=F/2026-10-17_1403_sliding750` | Brent | robustness: sliding window of 750 days | `robust_brent_sliding750` | 4f56f53 | 16 | 1004 |
-| `NG=F/2026-10-17_1408_sliding750` | Henry Hub | robustness: sliding window of 750 days | `robust_hh_sliding750` | 4f56f53 | 16 | 1004 |
+<!-- run-index:start (written by update_run_index) -->
+| Article | Run folder | Market | What it is | Notebook | Code | Models | Test days |
+|---|---|---|---|---|---|---|---|
+| `A1_matched_evaluation` | `BZ=F/2026-10-11_1724_main` | Brent | main results | `final_brent` | 035eea5 | 16 | 1004 |
+| `A1_matched_evaluation` | `NG=F/2026-10-11_1738_main` | Henry Hub | main results | `final_hh` | 035eea5 | 16 | 1004 |
+| `A1_matched_evaluation` | `BZ=F/2026-10-17_1328_roll-drop` | Brent | robustness: contract-roll days removed | `robust_brent_rolldrop` | 4f56f53 | 16 | 956 |
+| `A1_matched_evaluation` | `NG=F/2026-10-17_1348_roll-drop` | Henry Hub | robustness: contract-roll days removed | `robust_hh_rolldrop` | 4f56f53 | 16 | 956 |
+| `A1_matched_evaluation` | `BZ=F/2026-10-17_1403_sliding750` | Brent | robustness: sliding window of 750 days | `robust_brent_sliding750` | 4f56f53 | 16 | 1004 |
+| `A1_matched_evaluation` | `NG=F/2026-10-17_1408_sliding750` | Henry Hub | robustness: sliding window of 750 days | `robust_hh_sliding750` | 4f56f53 | 16 | 1004 |
+<!-- run-index:end -->
 
-`results/_identical_copies/` holds two earlier exports of the Brent main run
+`update_run_index()` adds new runs to this table (last cell of `Saved_runs.ipynb`).
+The columns "What it is" and "Notebook" are written by hand and never overwritten.
+
+`A1_matched_evaluation/results/_identical_copies/` holds two earlier exports of the Brent main run
 (13:47 and 14:46 on 11 October 2026). Their tables are byte-identical to the
 17:24 run; only the run records differ.
 
@@ -56,4 +61,30 @@ EXPORT_ROOT = "results"                                     # a throwaway run
 Every run gets a new folder, `<EXPORT_ROOT>/<TICKER>/<YYYY-MM-DD_HHMM>_<RUN_LABEL>/`,
 timed when the settings cell runs, so a re-run never overwrites an earlier one.
 For a new article, create `experiments/<article>/` and set `EXPORT_ROOT` to its
-`results/`. When a run is kept, add it to the table above with its purpose.
+`results/`.
+
+To record why a run was made, add a line below `RUN_LABEL`. It is saved with the
+run and fills "What it is" in the table above:
+
+```python
+RUN_PURPOSE = "robustness: sliding window of 500 days"
+```
+
+## Using a saved run
+
+`Saved_runs.ipynb` in this folder shows the usual steps: list the runs, load one,
+rebuild its tables, compare several, score against another proxy. In any notebook:
+
+```python
+from volatility_pipeline.evaluation import list_runs, load_run
+
+list_runs()                       # all runs under experiments/
+run = load_run("experiments/A1_matched_evaluation/results/BZ=F/2026-10-11_1724_main")
+run.results                       # the same as all_results in the notebook of the run
+run.config["ROLL_HANDLING"]       # any setting of the run
+run.table("dm_vs_benchmark")      # a saved table; run.tables lists the names
+run.market_data().proxies["squared"]   # returns and proxies, from the local prices
+```
+
+`load_run` checks the files against each other and stops if one was changed or is
+incomplete. A folder whose name starts with `_` is not listed.
