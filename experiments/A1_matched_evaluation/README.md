@@ -7,6 +7,7 @@ the robustness runs.
 | Folder or file | What it holds | In git |
 |---|---|---|
 | `notebooks/` | the six notebooks behind the article, with their saved outputs | yes |
+| `helper_notebooks/` | smaller versions of the main notebook: `main_pipeline` (GARCH family), `main_pipeline_xgb` and `lstm_pipeline`; not among the six behind the article | yes |
 | `figures/Article_figures.ipynb` | draws the article's figures | yes |
 | `figures/output/` | the figures, and the figures notebook as it was with its outputs | no |
 | `results/` | one folder per run; the list is in `../README.md` | no |
@@ -15,6 +16,10 @@ the robustness runs.
 
 `A1_main.ipynb` in the repository root (formerly `Main_pipeline_xgb_lstm.ipynb`)
 is the template the six were copied from. It is stored without outputs.
+
+`lstm_pipeline` picks the computing device itself (`LSTM_DEVICE = None`), which on
+a Mac is the graphics chip, so its LSTM forecasts differ from the article's. With
+`LSTM_DEVICE = "cpu"`, as in the article runs, the standalone LSTM matches them.
 
 ## Running a notebook again
 

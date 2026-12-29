@@ -10,7 +10,8 @@ of every folder.
 - The tag `A1-submitted` marks the code and layout at submission.
 - Everything of article A1 is in `experiments/A1_matched_evaluation/`; older
   batches are in `experiments/archive/`. `Main_pipeline_xgb_lstm.ipynb` is now
-  `A1_main.ipynb`.
+  `A1_main.ipynb`; the three helper notebooks are in the A1 folder's
+  `helper_notebooks/`.
 - The A1 notebooks save to `experiments/A1_matched_evaluation/results`.
 - Run records: `git_uncommitted_changes` now looks at `volatility_pipeline/`
   only, and the price file's path is relative to the repository.
