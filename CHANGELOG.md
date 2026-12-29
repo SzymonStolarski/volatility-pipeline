@@ -5,6 +5,17 @@ commit, what changed, and why. The last section states which experiment folders
 these changes invalidate or supersede; `experiments/README.md` keeps the status
 of every folder.
 
+## December 2026 — A1 frozen, folders regrouped (no result changes)
+
+- The tag `A1-submitted` marks the code and layout at submission.
+- Everything of article A1 is in `experiments/A1_matched_evaluation/`; older
+  batches are in `experiments/archive/`. `Main_pipeline_xgb_lstm.ipynb` is now
+  `A1_main.ipynb`; the three helper notebooks are in the A1 folder's
+  `helper_notebooks/`.
+- The A1 notebooks save to `experiments/A1_matched_evaluation/results`.
+- Run records: `git_uncommitted_changes` now looks at `volatility_pipeline/`
+  only, and the price file's path is relative to the repository.
+
 ## October 2026 — the article's frozen specification (PRs #16–#20)
 
 - **#20 Final-run setup.** Data snapshot (`DATA_SNAPSHOT`): the Yahoo download
@@ -87,8 +98,8 @@ not be quoted.
 
 | Folder | Status | Reason |
 |---|---|---|
-| `experiments/6.06.2026` | **void** | stale forecasts (before fb82dc1); EGARCH/APARCH without leverage (before 489578d) |
-| `experiments/7.07.2026` | **void** | as 6.06: before fb82dc1 and before 489578d |
-| `experiments/1.08.2026` | **void** | stale forecasts (before fb82dc1) |
-| `experiments/9.08.2026` | superseded | intraday-only Garman–Klass proxy; XGBoost tuned at every re-estimation while the LSTM was never tuned; contract rolls untreated |
-| `experiments/13.09.2026` | superseded | contract rolls untreated in returns and proxy; no proxy floor; LSTM lookback tuned; single-base hybrids; 15 specifications with GED |
+| `experiments/archive/2026-06-06` | **void** | stale forecasts (before fb82dc1); EGARCH/APARCH without leverage (before 489578d) |
+| `experiments/archive/2026-07-07` | **void** | as 2026-06-06: before fb82dc1 and before 489578d |
+| `experiments/archive/2026-08-01` | **void** | stale forecasts (before fb82dc1) |
+| `experiments/archive/2026-08-09` | superseded | intraday-only Garman–Klass proxy; XGBoost tuned at every re-estimation while the LSTM was never tuned; contract rolls untreated |
+| `experiments/archive/2026-09-13` | superseded | contract rolls untreated in returns and proxy; no proxy floor; LSTM lookback tuned; single-base hybrids; 15 specifications with GED |

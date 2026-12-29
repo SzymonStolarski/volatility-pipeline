@@ -110,6 +110,13 @@ def test_describe_source_names_the_file(tmp_path):
     assert str(tmp_path) in describe_source(info)
 
 
+def test_a_snapshot_inside_the_repository_is_recorded_by_relative_path():
+    """Run records keep the path; an absolute one breaks when the folder moves."""
+    from volatility_pipeline.data.snapshot import _path_in_repo
+    assert _path_in_repo(repo_root() / "data" / "x.csv") == "data/x.csv"
+    assert _path_in_repo(Path("/elsewhere/x.csv")) == "/elsewhere/x.csv"
+
+
 # ---------------------------------------------------------------------------
 # Export
 # ---------------------------------------------------------------------------
@@ -193,3 +200,20 @@ def test_collect_config_keeps_plain_upper_case_settings():
     cfg = collect_config(ns)
     assert cfg == {"GARCH_SPECS": [["GARCH", "normal"]], "N_BOOT": 1000, "TICKER": "NG=F", "W": None}
     json.dumps(cfg)
+
+
+def test_the_uncommitted_flag_is_about_the_package_only(monkeypatch):
+    """An edited notebook must not set it; an edited module must."""
+    from volatility_pipeline.evaluation import export
+    dirty = {"A1_main.ipynb"}
+
+    def fake_git(*args):
+        if args[0] != "status":
+            return "x" * 40
+        scope = args[args.index("--") + 1] if "--" in args else ""
+        return "\n".join(f" M {p}" for p in sorted(dirty) if p.startswith(scope))
+
+    monkeypatch.setattr(export, "_git", fake_git)
+    assert export.run_provenance()["git_uncommitted_changes"] is False
+    dirty.add("volatility_pipeline/models/targets.py")
+    assert export.run_provenance()["git_uncommitted_changes"] is True
