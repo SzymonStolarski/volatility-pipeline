@@ -48,9 +48,34 @@ The columns "What it is" and "Notebook" are written by hand and never overwritte
 Details and commits: `../CHANGELOG.md`. These notebooks are records: they were
 written for older versions of the package, and some no longer run with today's.
 
+## Starting a run
+
+`A2_main.ipynb` in the repository root runs setups that are written as differences from
+A1. The same from any notebook, or from a script with the call below
+`if __name__ == "__main__":`
+
+```python
+from volatility_pipeline.experiment import A1, run_experiment, settings
+
+c = settings(A1, TICKER="NG=F", RUN_LABEL="sliding500", RUN_PURPOSE="sliding window of 500 days",
+             WINDOW_TYPE="sliding", WINDOW_SIZE=500)
+run = run_experiment(c)           # the same object as load_run gives
+```
+
+| To change | Do this |
+|---|---|
+| a setting of one run | name it in `settings(A1, ...)`; all names are in `volatility_pipeline/experiment/settings.py` |
+| which models run | `MODELS=["GARCH-NORMAL", "XGB-Standalone"]`; `model_names(c)` lists them |
+| the test period, for a try-out | `TEST_END="2022-08-31"` |
+| where it is saved | `EXPORT_ROOT="experiments/<article>/results"`; without it, `results/` |
+| the starting point of a new article | `A2 = settings(A1, ...)`, then `settings(A2, TICKER=...)` |
+
+`A1` itself is read-only and must stay as it is: the A1 guard compares it with the
+article's runs.
+
 ## Where a run is saved
 
-`EXPORT_ROOT` in a notebook's settings cell decides it. The path starts at the
+`EXPORT_ROOT` in the settings decides it. The path starts at the
 repository root, wherever the notebook itself is:
 
 ```python
@@ -63,8 +88,8 @@ timed when the settings cell runs, so a re-run never overwrites an earlier one.
 For a new article, create `experiments/<article>/` and set `EXPORT_ROOT` to its
 `results/`.
 
-To record why a run was made, add a line below `RUN_LABEL`. It is saved with the
-run and fills "What it is" in the table above:
+To record why a run was made, set `RUN_PURPOSE` (in an A1 notebook, add a line below
+`RUN_LABEL`). It is saved with the run and fills "What it is" in the table above:
 
 ```python
 RUN_PURPOSE = "robustness: sliding window of 500 days"

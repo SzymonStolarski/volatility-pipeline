@@ -5,6 +5,13 @@ commit, what changed, and why. The last section states which experiment folders
 these changes invalidate or supersede; `experiments/README.md` keeps the status
 of every folder.
 
+## December 2026 — runs from settings (no result changes)
+
+- `volatility_pipeline/experiment/`: article A1's settings (`A1`), and `run_experiment`,
+  which builds the models, forecasts, computes the tables and saves the run. The
+  numbers are those of `A1_main.ipynb`, which keeps its own code.
+- `A2_main.ipynb` runs setups written as differences from A1.
+
 ## December 2026 — A1 frozen, folders regrouped (no result changes)
 
 - The tag `A1-submitted` marks the code and layout at submission.

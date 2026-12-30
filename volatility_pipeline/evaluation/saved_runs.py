@@ -24,7 +24,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from ..data.prepare import PreparedSeries, prepare_series
+from ..data.prepare import PreparedSeries, prepare_from_settings
 from ..data.snapshot import load_ohlc, repo_root, resolve_repo_path, snapshot_path
 from .rolling_forecast import ForecastResult
 
@@ -112,13 +112,7 @@ class SavedRun:
             raise ValueError(
                 f"{prices} is not the price file this run used: its SHA-256 starts with "
                 f"{info['sha256'][:12]}, the run recorded {str(src.get('sha256'))[:12]}.")
-        used = [c["VARIANCE_PROXY"], c.get("ML_TARGET_PROXY"), *(c.get("REALIZED_GARCH_SPECS") or [])]
-        return prepare_series(
-            ohlc["Open"], ohlc["High"], ohlc["Low"], ohlc["Close"],
-            proxies=[p for p in used if p] + list(extra_proxies),
-            train_end=c["TRAIN_END"], roll_rule=c["TICKER"],
-            roll_handling=c["ROLL_HANDLING"], floor_q=c["PROXY_FLOOR_Q"],
-        ).to_period_index()
+        return prepare_from_settings(c, ohlc, extra_proxies)
 
     def describe(self) -> str:
         """A few lines that say what the run is."""

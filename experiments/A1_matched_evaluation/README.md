@@ -53,11 +53,13 @@ package and compares the numbers with the saved runs. They must be exactly equal
 | Command | What it recomputes | Time | When |
 |---|---|---|---|
 | `python -m pytest --a1` | the first 30 test days of all 16 models, both main runs | about 2 minutes with the normal tests | before merging a change to `volatility_pipeline/` |
-| `python -m pytest --a1-full` | every test day of all six runs | about 17 minutes | before a submission, and after updating packages |
+| `python -m pytest --a1-full` | every test day of all six runs | about 20 minutes | before a submission, and after updating packages |
 
-Both also check, for all six runs, the data preparation (returns, proxies, floors,
-roll days) and the DM, MCS, robustness and forecast-diagnostics tables. To run the
-guard alone, add `tests/test_a1_guard.py` to the command.
+Both also check, for all six runs, the settings, the data preparation (returns,
+proxies, floors, roll days) and the DM, MCS, robustness and forecast-diagnostics
+tables. The in-sample tables (coefficients, information criteria, residual tests) are
+checked for the runs that are recomputed. To run the guard alone, add
+`tests/test_a1_guard.py` to the command.
 
 If it fails, the message names the run, the model or table, the size of the change
 and whether a package version differs from the A1 runs:
@@ -68,11 +70,20 @@ and whether a package version differs from the A1 runs:
   version knowingly and note the difference in `CHANGELOG.md`.
 - **The change corrects an error in A1.** Decide first what it means for the article
   and note it in `CHANGELOG.md`. Then save new runs and put their folder names in
-  `MAIN_RUNS` and `ROBUSTNESS_RUNS` at the top of `tests/a1_guard.py`.
+  `MAIN_RUNS` and `ROBUSTNESS_RUNS` at the top of `tests/test_a1_guard.py`.
 
-The guard builds the models from the settings saved with each run. It checks the
-package, not the code inside the notebooks, and not the tables of in-sample
-estimates (coefficients, information criteria, residual tests).
+The guard uses the settings `A1` in `volatility_pipeline/experiment/settings.py` and the
+same functions as `run_experiment`. It checks the package, not the code inside the
+notebooks.
+
+A new A1 run (for a referee, say) does not need a notebook:
+
+```python
+from volatility_pipeline.experiment import A1, run_experiment, settings
+
+run_experiment(settings(A1, TICKER="BZ=F", RUN_LABEL="main",
+                        EXPORT_ROOT="experiments/A1_matched_evaluation/results"))
+```
 
 ## The frozen specification and where it is set
 

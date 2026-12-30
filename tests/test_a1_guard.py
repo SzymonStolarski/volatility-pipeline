@@ -2,119 +2,172 @@
 Article A1's results must not change while the package grows.
 
 Runs only with --a1 (first 30 test days of the two main runs) or --a1-full (every
-test day of all six runs). Three layers, so a failure points at its cause:
+test day of all six runs). Four layers, so a failure points at its cause:
 
+  settings   A1 in the package still holds the settings the article was run with
   data       returns, proxies and roll days rebuilt from the pinned prices
-  tables     DM, MCS, robustness, ... recomputed from the saved forecasts
+  tables     recomputed: DM, MCS, robustness, ... from the saved forecasts, and the
+             in-sample tables from the training window
   forecasts  every model estimated again and compared, exactly
 
-The saved runs and prices are not in git. Asked for without them, the guard
-fails: a check that could not run must not look like one that passed.
+It uses the same functions as `run_experiment`, so it also shows that a run started
+from the package gives the numbers A1_main.ipynb gave. The saved runs and prices are
+not in git. Asked for without them, the guard fails: a check that could not run must
+not look like one that passed.
 """
-import json
-import os
-import subprocess
-import sys
+import io
+import platform
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import pandas as pd
 import pytest
 
-import a1_guard as guard
 from volatility_pipeline.data import repo_root
-from volatility_pipeline.evaluation import (
-    arch_mcs, dm_matrix, dm_vs_benchmark, exclude_dates, forecast_diagnostics, load_run, mcs,
-    rescore,
-)
+from volatility_pipeline.evaluation import load_run, run_provenance
+from volatility_pipeline.evaluation.export import _plain_frame
+from volatility_pipeline.experiment import A1, forecast, model_names, settings
+from volatility_pipeline.experiment.settings import _plain
+from volatility_pipeline.experiment.tables import data_tables, forecast_tables, insample_tables
 
 pytestmark = pytest.mark.a1_guard
 
-QUICK_DAYS = 30          # three estimation blocks
-JOBS_AT_ONCE = 6
+# The reference: the runs article A1 reports, and how each differs from the settings A1.
+# Named one by one, so that a later re-run saved next to them never becomes the
+# reference by accident.
+RESULTS = "experiments/A1_matched_evaluation/results"
+MAIN_RUNS = {
+    "BZ=F/2026-10-11_1724_main": {},
+    "NG=F/2026-10-11_1738_main": {},
+}
+ROBUSTNESS_RUNS = {
+    "BZ=F/2026-10-17_1328_roll-drop": {"ROLL_HANDLING": "drop"},
+    "NG=F/2026-10-17_1348_roll-drop": {"ROLL_HANDLING": "drop"},
+    "BZ=F/2026-10-17_1403_sliding750": {"WINDOW_TYPE": "sliding", "WINDOW_SIZE": 750},
+    "NG=F/2026-10-17_1408_sliding750": {"WINDOW_TYPE": "sliding", "WINDOW_SIZE": 750},
+}
+RUNS = MAIN_RUNS | ROBUSTNESS_RUNS
+
+QUICK_DAYS = 30                      # three estimation blocks
+RUNS_AT_ONCE, JOBS_PER_RUN = 2, 5
+
+
+def _settings(name):
+    ticker, folder = name.split("/")
+    return settings(A1, TICKER=ticker, RUN_LABEL=folder.split("_", 2)[2], **RUNS[name])
+
+
+MODELS = model_names(settings(A1))
 
 
 def pytest_generate_tests(metafunc):
-    if "forecast_run" in metafunc.fixturenames:
+    if "recomputed_run" in metafunc.fixturenames:
         full = metafunc.config.getoption("--a1-full")
-        runs = guard.MAIN_RUNS + (guard.ROBUSTNESS_RUNS if full else ())
-        metafunc.parametrize("forecast_run", runs)
+        metafunc.parametrize("recomputed_run", RUNS if full else MAIN_RUNS)
     elif "any_run" in metafunc.fixturenames:
-        metafunc.parametrize("any_run", guard.MAIN_RUNS + guard.ROBUSTNESS_RUNS)
+        metafunc.parametrize("any_run", RUNS)
 
 
 def _load(name):
-    if not (repo_root() / guard.RESULTS / name / "run_config.json").is_file():
-        pytest.fail(f"The guard could not run: {guard.RESULTS}/{name} is not on this computer. "
+    if not (repo_root() / RESULTS / name / "run_config.json").is_file():
+        pytest.fail(f"The guard could not run: {RESULTS}/{name} is not on this computer. "
                     f"It needs the A1 results folder and the price files in data/.", pytrace=False)
-    return load_run(f"{guard.RESULTS}/{name}")
+    return load_run(f"{RESULTS}/{name}")
 
 
 @pytest.fixture(scope="session")
-def recomputed(request, tmp_path_factory):
-    """{(run, model): comparison}; all jobs run once, several at a time."""
+def recomputed(request):
+    """{run: its results estimated again, or the error}; all runs at the first request."""
     full = request.config.getoption("--a1-full")
-    runs = guard.MAIN_RUNS + (guard.ROBUSTNESS_RUNS if full else ())
-    for name in runs:
-        _load(name)
-    folder = tmp_path_factory.mktemp("a1")
-    env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+    saved = {name: _load(name) for name in (RUNS if full else MAIN_RUNS)}
 
-    def job(task):
-        (groups, name), k = task
-        out = folder / f"{k}.json"
-        done = subprocess.run(
-            [sys.executable, guard.__file__, f"{guard.RESULTS}/{name}", groups,
-             "all" if full else str(QUICK_DAYS), str(out)],
-            cwd=repo_root(), env=env, capture_output=True, text=True)
-        if done.returncode:
-            return name, groups, done.stderr[-1500:]
-        return name, groups, json.loads(out.read_text())
+    def again(name):
+        c = settings(_settings(name), PARALLEL_JOBS=JOBS_PER_RUN)
+        if not full:
+            days = saved[name].results[MODELS[0]].forecasts.index
+            c = settings(c, TEST_END=str(days[QUICK_DAYS - 1]))
+        try:
+            return forecast(c, saved[name].market_data(), verbose=False)
+        except Exception as error:
+            return error
 
-    found, crashed = {}, {}
-    tasks = [((g, n), k) for k, (g, n) in enumerate((g, n) for g in guard.JOBS for n in runs)]
-    with ThreadPoolExecutor(JOBS_AT_ONCE) as pool:
-        for name, groups, result in pool.map(job, tasks):
-            if isinstance(result, str):
-                crashed[name] = f"{crashed.get(name, '')}\n[{groups}] {result}"
-            else:
-                found.update({(name, model): r for model, r in result.items()})
-    return found, crashed
+    with ThreadPoolExecutor(RUNS_AT_ONCE) as pool:
+        return dict(zip(saved, pool.map(again, saved)))
 
 
-def _changes(new: pd.DataFrame, saved: pd.DataFrame, what: str) -> list[str]:
-    """One line per column that is not exactly as saved."""
-    if set(new.index) != set(saved.index) or list(new.columns) != list(saved.columns):
-        return [f"{what}: other rows or columns than saved"]
-    new, lines = new.loc[saved.index], []
-    for column in saved.columns:
-        a, b = new[column], saved[column]
-        changed = ~((a == b) | (a.isna() & b.isna()))
-        if changed.any():
-            row = changed.idxmax()
-            lines.append(f"{what}, {column}: {changed.sum()} of {len(b)} values changed, "
-                         f"e.g. {row} {a[row]!s} instead of {b[row]!s}")
+def compare(new, saved) -> dict:
+    """How two forecast series differ; exact equality is the standard."""
+    if not new.index.equals(saved.index):
+        return {"days": len(saved), "different": len(saved), "largest": None, "on": "other dates"}
+    a, b = new.to_numpy(), saved.to_numpy()
+    changed = ~(a == b)                                   # NaN counts as changed
+    gap = np.abs(a / b - 1)
+    worst = int(np.argmax(np.where(np.isnan(gap), np.inf, gap)))
+    return {"days": len(b), "different": int(changed.sum()), "largest": float(gap[worst]),
+            "on": str(saved.index[worst])}
+
+
+def _table_changes(new: dict, run) -> list[str]:
+    """One line per table column that is not exactly as saved."""
+    lines = []
+    for name, table in new.items():
+        # Through CSV text and back, as the saved table went.
+        a = pd.read_csv(io.StringIO(_plain_frame(table).to_csv()), index_col=0,
+                        float_precision="round_trip")
+        b = run.table(name)
+        if set(a.index) != set(b.index) or list(a.columns) != list(b.columns):
+            lines.append(f"{name}: other rows or columns than saved")
+            continue
+        if a.index.is_unique:                             # equal losses may swap places
+            a = a.loc[b.index]
+        for column in b.columns:
+            x, y = a[column].to_numpy(), b[column].to_numpy()
+            changed = np.flatnonzero(~((x == y) | (pd.isna(x) & pd.isna(y))))
+            if len(changed):
+                i = changed[0]
+                lines.append(f"{name}, {column}: {len(changed)} of {len(b)} values changed, "
+                             f"e.g. {b.index[i]} {x[i]!s} instead of {y[i]!s}")
     return lines
 
 
+def _likely_cause(record: dict) -> str:
+    """What differs between today's environment and the one the run was made in."""
+    then, now = record["provenance"], run_provenance()
+    pairs = [(p, v, now["packages"].get(p)) for p, v in then["packages"].items()]
+    pairs.append(("Python", then["python"], platform.python_version()))
+    versions = [f"{name} {old} -> {new}" for name, old, new in pairs if old != new]
+    if versions:
+        text = "Versions differ from the A1 run, which may be the cause: " + ", ".join(versions) + "."
+    else:
+        text = ("Python and package versions are those of the A1 run, so the likely cause is a "
+                "change in volatility_pipeline/.")
+    if then["platform"] != now["platform"]:
+        text += f" (The system changed too: {then['platform']} -> {now['platform']}.)"
+    return text
+
+
 def _fail_if(problems: list[str], run):
-    if not problems:
-        return
-    lines = [f"{run.market}, {run.label}", *problems, guard.likely_cause(run.record)]
-    pytest.fail("\n".join(lines), pytrace=False)
+    if problems:
+        pytest.fail("\n".join([f"{run.market}, {run.label}", *problems, _likely_cause(run.record)]),
+                    pytrace=False)
 
 
-def test_data_preparation(any_run):
+def test_settings(any_run):
+    """Every setting that is both in the package and in the run record has the same value."""
     run = _load(any_run)
-    c, market = run.config, run.market_data()
-    r = market.returns
-    windows = {"Training window": r[r.index <= c["TRAIN_END"]],
-               "Test window": r[r.index >= c["TEST_START"]], "Full sample": r}
-    stats = ["count", "mean", "std", "min", "max"]
-    problems = _changes(pd.DataFrame({k: v.agg(stats) for k, v in windows.items()}).T,
-                        run.table("descriptive_stats")[stats], "returns")
-    problems += _changes(market.diagnostics, run.table("proxy_diagnostics"), "proxies")
-    actual = run.results[guard.MODELS[0]].actuals
+    now = _settings(any_run)
+    where = {"EXPORT_ROOT"}                               # the folder is not a result
+    _fail_if([f"{name} is {now[name]!r}, the run had {_plain(value)!r}"
+              for name, value in run.config.items()
+              if name in now and name not in where and _plain(value) != now[name]], run)
+
+
+def test_data_and_tests(any_run):
+    run = _load(any_run)
+    c, market = _settings(any_run), run.market_data()
+    problems = _table_changes(
+        data_tables(c, market) | forecast_tables(c, market, run.results), run)
+    actual = run.results[MODELS[0]].actuals
     proxy = market.proxies[c["VARIANCE_PROXY"]].reindex(actual.index)
     if not (proxy.to_numpy() == actual.to_numpy()).all():
         problems.append("the scoring proxy changed")
@@ -123,56 +176,37 @@ def test_data_preparation(any_run):
     _fail_if(problems, run)
 
 
-def test_tables(any_run):
-    run = _load(any_run)
-    c, res = run.config, run.results
-    boot = dict(loss=c["TEST_LOSS"], n_boot=c["N_BOOT"], seed=c["RANDOM_SEED"],
-                block_size=c["MCS_BLOCK_SIZE"])
-    scored = {"main": res,
-              "scored on r^2": rescore(res, run.market_data().proxies["squared"], "squared"),
-              "without roll days": exclude_dates(res, run.roll_days)}
-    robust = pd.DataFrame({f"{name} | {m}": {n: r.metrics()[m] for n, r in s.items()}
-                           for name, s in scored.items() for m in ("QLIKE", "RMSE")})
-    _fail_if([
-        *_changes(dm_vs_benchmark(res, benchmark=c["DM_BENCHMARK"], loss=c["TEST_LOSS"],
-                                  h=c["N_AHEAD"], alpha=c["DM_ALPHA"]),
-                  run.table("dm_vs_benchmark"), "DM"),
-        *_changes(dm_matrix(res, h=c["N_AHEAD"], loss=c["TEST_LOSS"])[1].astype(float),
-                  run.table("dm_pairwise_pvalues"), "DM pairs"),
-        *_changes(arch_mcs(res, size=c["MCS_ALPHA"], **boot), run.table("mcs_arch"), "MCS (arch)"),
-        *_changes(mcs(res, alpha=c["MCS_ALPHA"], **boot).summary(mark_early_stop=True),
-                  run.table("mcs_own"), "MCS (own)"),
-        *_changes(forecast_diagnostics(res, warn=False), run.table("forecast_diagnostics"),
-                  "forecast diagnostics"),
-        *_changes(robust, run.table("robustness")[robust.columns], "robustness"),
-    ], run)
+def test_insample_tables(recomputed_run):
+    run = _load(recomputed_run)
+    _fail_if(_table_changes(
+        insample_tables(_settings(recomputed_run), run.market_data(), MODELS), run), run)
 
 
-@pytest.mark.parametrize("model", guard.MODELS)
-def test_forecasts(forecast_run, model, recomputed):
-    found, crashed = recomputed
-    if (forecast_run, model) not in found:
-        pytest.fail(f"{model} could not be estimated:{crashed.get(forecast_run, ' no output')}",
-                    pytrace=False)
-    r = found[forecast_run, model]
+@pytest.mark.parametrize("model", MODELS)
+def test_forecasts(recomputed_run, model, recomputed):
+    new = recomputed[recomputed_run]
+    if isinstance(new, Exception):
+        pytest.fail(f"{recomputed_run} could not be estimated: {new}", pytrace=False)
+    run = _load(recomputed_run)
+    r = compare(new[model].forecasts,
+                run.results[model].forecasts.iloc[:len(new[model].forecasts)])
     if r["different"]:
         size = f", by up to {100 * r['largest']:.2g}% (on {r['on']})" if r["largest"] is not None else ""
-        _fail_if([f"{model}: {r['different']} of {r['days']} forecasts changed{size}"],
-                 _load(forecast_run))
+        _fail_if([f"{model}: {r['different']} of {r['days']} forecasts changed{size}"], run)
 
 
 def test_the_guard_covers_every_model():
-    for name in guard.MAIN_RUNS + guard.ROBUSTNESS_RUNS:
-        assert set(_load(name).results) == set(guard.MODELS)
+    for name in RUNS:
+        assert list(_load(name).results) == MODELS
 
 
 def test_compare_notices_the_smallest_change():
     idx = pd.period_range("2022-07-01", periods=3, freq="D")
     saved = pd.Series([1e-4, 2e-4, 3e-4], index=idx)
-    assert guard.compare(saved.copy(), saved)["different"] == 0
+    assert compare(saved.copy(), saved)["different"] == 0
     nudged = saved.copy()
     nudged.iloc[1] = np.nextafter(nudged.iloc[1], 1)
-    assert guard.compare(nudged, saved)["different"] == 1
+    assert compare(nudged, saved)["different"] == 1
     nudged.iloc[2] = np.nan
-    assert guard.compare(nudged, saved)["different"] == 2
-    assert guard.compare(saved.iloc[1:], saved)["different"] == 3
+    assert compare(nudged, saved)["different"] == 2
+    assert compare(saved.iloc[1:], saved)["different"] == 3
