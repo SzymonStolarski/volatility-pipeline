@@ -45,6 +45,35 @@ notebooks: `EXPORT_ROOT`, the folder they save to.
 Running a notebook replaces the outputs saved in it. To keep the submitted
 outputs, run a copy, or restore the file afterwards with `git restore <file>`.
 
+## Checking that these results still hold
+
+The A1 guard (`tests/test_a1_guard.py`) recomputes this article with the current
+package and compares the numbers with the saved runs. They must be exactly equal.
+
+| Command | What it recomputes | Time | When |
+|---|---|---|---|
+| `python -m pytest --a1` | the first 30 test days of all 16 models, both main runs | about 2 minutes with the normal tests | before merging a change to `volatility_pipeline/` |
+| `python -m pytest --a1-full` | every test day of all six runs | about 17 minutes | before a submission, and after updating packages |
+
+Both also check, for all six runs, the data preparation (returns, proxies, floors,
+roll days) and the DM, MCS, robustness and forecast-diagnostics tables. To run the
+guard alone, add `tests/test_a1_guard.py` to the command.
+
+If it fails, the message names the run, the model or table, the size of the change
+and whether a package version differs from the A1 runs:
+
+- **The change was not meant to affect A1.** It is a side effect: fix it, usually by
+  making the new behaviour an option that is off by default.
+- **A package version differs.** Go back to `requirements-A1.txt`, or keep the new
+  version knowingly and note the difference in `CHANGELOG.md`.
+- **The change corrects an error in A1.** Decide first what it means for the article
+  and note it in `CHANGELOG.md`. Then save new runs and put their folder names in
+  `MAIN_RUNS` and `ROBUSTNESS_RUNS` at the top of `tests/a1_guard.py`.
+
+The guard builds the models from the settings saved with each run. It checks the
+package, not the code inside the notebooks, and not the tables of in-sample
+estimates (coefficients, information criteria, residual tests).
+
 ## The frozen specification and where it is set
 
 | Item | Specification | Setting |

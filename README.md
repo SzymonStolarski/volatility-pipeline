@@ -21,4 +21,12 @@ inference.
   it invalidates.
 
 Environment: `/opt/anaconda3/envs/volatility-pipeline-new` (Python 3.14;
-`requirements.txt`). Tests: `pytest tests/`.
+`requirements.txt`). Tests, from this folder with the environment active:
+
+```bash
+python -m pytest          # normal tests, under a minute
+python -m pytest --a1     # the same, plus the check that article A1's results still hold
+```
+
+Run the second one before merging a change to `volatility_pipeline/`. It needs the
+local results and price files; see `experiments/A1_matched_evaluation/README.md`.
