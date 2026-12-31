@@ -8,7 +8,10 @@ From settings to a saved run.
 from __future__ import annotations
 
 import time
+from tempfile import TemporaryDirectory
 from typing import Mapping
+
+import pandas as pd
 
 from ..data import PreparedSeries, describe_source, load_ohlc, prepare_from_settings
 from ..evaluation import (
@@ -50,40 +53,76 @@ def forecast(c: Mapping, data: PreparedSeries, verbose: bool = True) -> dict[str
     return {n: results[n] for n in names}
 
 
-def run_experiment(c: Mapping, verbose: bool = True) -> SavedRun:
+def run_experiment(c: Mapping, save: bool = True, verbose: bool = True) -> SavedRun:
     """
     Run the settings `c` and save the result to
     <EXPORT_ROOT>/<TICKER>/<date>_<time>_<RUN_LABEL>/, as A1_main.ipynb does.
 
     Returns the run as `load_run` reads it from that folder, so what you look at now is
-    what you will find on disk later.
+    what you will find on disk later. With save=False you get the same object and no
+    folder is kept: the results are gone when the notebook is closed.
+
+    `run.table("timing")` says how long each step and each model took.
     """
     c = settings(c)
-    for name in ("TICKER", "RUN_LABEL"):
+    for name in ("TICKER", "RUN_LABEL") if save else ("TICKER",):
         if not c[name]:
             raise ValueError(f"{name} is not set, e.g. settings(A1, TICKER='BZ=F', RUN_LABEL='main').")
     names = model_names(c)
-    folder = run_directory(c["EXPORT_ROOT"], c["TICKER"], c["RUN_LABEL"])
+    folder = run_directory(c["EXPORT_ROOT"], c["TICKER"], c["RUN_LABEL"]) if save else None
     say = print if verbose else (lambda *a: None)
     start = time.monotonic()
+    seconds = {}
 
-    say(f"{c['TICKER']}, {c['RUN_LABEL']}: {len(names)} models")
+    def timed(step, work, *args):
+        began = time.monotonic()
+        out = work(*args)
+        seconds[step] = time.monotonic() - began
+        say(f"[{_clock(time.monotonic() - start)}] {step}: {seconds[step]:.1f} s")
+        return out
+
+    def export(directory, tables):
+        return export_run(
+            directory, results, tables=tables, config=c, group_of=group_of,
+            extra={"data": source, "roll_days": [str(d.date()) for d in data.roll_days]},
+            metrics=c["REPORT_METRICS"])
+
+    say(f"{c['TICKER']}, {c['RUN_LABEL'] or 'no label'}: {len(names)} models")
     for name, (a1, now) in differences(c).items():
         say(f"  {name}: {now!r}   (A1: {a1!r})")
     prices, source = load_ohlc(c["TICKER"], c["FULL_DATA_START"], c["FULL_DATA_END"],
                                snapshot=c["DATA_SNAPSHOT"], directory=c["DATA_SNAPSHOT_DIR"])
     say(describe_source(source))
-    data = prepare_from_settings(c, prices)
 
-    def save(tables):
-        return export_run(
-            folder, results, tables=tables, config=c, group_of=group_of,
-            extra={"data": source, "roll_days": [str(d.date()) for d in data.roll_days]},
-            metrics=c["REPORT_METRICS"])
+    data = timed("returns and proxies", prepare_from_settings, c, prices)
+    tables = timed("data tables", data_tables, c, data)
+    tables |= timed("in-sample tables", insample_tables, c, data, names)
+    results = timed("forecasts", forecast, c, data, verbose)
+    if save:
+        export(folder, tables)              # hours of forecasts survive a test that fails
+    tables |= timed("forecast tables", forecast_tables, c, data, results)
+    tables["timing"] = _timing(seconds, results, time.monotonic() - start)
 
-    tables = data_tables(c, data) | insample_tables(c, data, names)
-    results = forecast(c, data, verbose)
-    save(tables)                            # hours of forecasts survive a test that fails
-    out = save(tables | forecast_tables(c, data, results))
-    say(f"Saved after {(time.monotonic() - start) / 60:.1f} min to {out}")
-    return load_run(out)
+    if save:
+        run = load_run(export(folder, tables))
+    else:                                   # written, read back and removed
+        with TemporaryDirectory() as directory:
+            run = load_run(export(directory, tables)).in_memory()
+    say(f"[{_clock(time.monotonic() - start)}] " + (f"saved to {run.path}" if save else "not saved"))
+    return run
+
+
+def _clock(seconds: float) -> str:
+    return f"{int(seconds // 60):3d}:{int(seconds % 60):02d}"
+
+
+def _timing(steps: dict, results: dict, total: float) -> pd.DataFrame:
+    """
+    Seconds per step and, for each model, what they were spent on. The models run at the
+    same time, so theirs add up to more than the step "forecasts".
+    """
+    rows = {step: {"seconds": s} for step, s in steps.items()} | {"total": {"seconds": total}}
+    for name, r in results.items():
+        if "seconds" in r.meta:
+            rows[name] = {"seconds": sum(r.meta["seconds"].values()), **r.meta["seconds"]}
+    return pd.DataFrame(rows).T.rename_axis("step").round(2)

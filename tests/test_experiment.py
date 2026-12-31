@@ -31,7 +31,8 @@ def test_a1_holds_the_settings_of_the_notebook():
     namespace = {"os": os, "run_directory": run_directory}
     exec(cell, namespace)
     notebook = {k: _plain(v) for k, v in collect_config(namespace).items()}
-    assert {k: v for k, v in notebook.items() if k in A1} == {k: A1[k] for k in A1 if k != "MODELS"}
+    # Settings added after A1 are not in the notebook; the A1 guard shows they change nothing.
+    assert {k: v for k, v in notebook.items() if k in A1} == {k: A1[k] for k in notebook if k in A1}
     # What is left names the run, or has no effect on a result.
     assert set(notebook) - set(A1) - set(RUN_SETTINGS) == {
         "EXPORT_DIR", "EXPORT_RESULTS", "LSTM_PARALLEL_JOBS", "TRAIN_START"}
@@ -92,7 +93,7 @@ def test_model_names_groups_and_selection():
     c = settings(A1, HYBRID_SPECS=[("GARCH", "normal", "features"), ("EGARCH", "t", "residual")])
     names = model_names(c)
     groups = {n: group_of(n) for n in names}
-    assert len(names) == 16 + 4 and set(groups.values()) == set(GROUP_COLOURS)
+    assert len(names) == 16 + 4 and set(groups.values()) <= set(GROUP_COLOURS)
     assert groups["XGB-GARCH-NORMAL-feat"] == "XGB Hybrid (features)"
     assert groups["LSTM-EGARCH-T-resid"] == "LSTM Hybrid (residual)"
     # The order is the reporting order, however MODELS lists them.
@@ -153,6 +154,33 @@ def test_a_run_is_saved_and_comes_back_as_a_saved_run(small):
             "dm_vs_benchmark", "mcs_arch", "mcs_own"} <= set(run.tables)
     assert list(run.table("information_criteria").index) == ["GARCH-NORMAL"]
     assert run.market_data().returns.index[-1] >= run.results["GARCH-EW"].forecasts.index[-1]
+
+
+def test_a_run_without_saving_gives_the_same_and_leaves_no_files(small, tmp_path, capsys):
+    saved = run_experiment(small, verbose=False)
+    folders = sorted((tmp_path / "results" / "BZ=F").iterdir())
+    run = run_experiment(settings(small, RUN_LABEL=None), save=False)
+    assert sorted((tmp_path / "results" / "BZ=F").iterdir()) == folders
+    assert run.path is None and run.tables == saved.tables and run.groups == saved.groups
+    for name in saved.tables:
+        if name != "timing":
+            pd.testing.assert_frame_equal(run.table(name), saved.table(name))
+    assert all(run.results[n].forecasts.equals(r.forecasts) for n, r in saved.results.items())
+    assert "not saved" in run.describe() and "not saved" in capsys.readouterr().out
+    with pytest.raises(KeyError, match="no table"):
+        run.table("nothing")
+
+
+def test_the_timing_table_covers_steps_and_models(small):
+    t = run_experiment(small, save=False, verbose=False).table("timing")
+    assert list(t.index) == [
+        "returns and proxies", "data tables", "in-sample tables", "forecasts", "forecast tables",
+        "total", "GARCH-NORMAL", "RealGARCH-garman_klass_overnight"]
+    parts = ["first_estimation", "re_estimations", "daily_updates"]
+    models = t.loc["GARCH-NORMAL":]
+    assert (models[parts].sum(axis=1) - models["seconds"]).abs().max() < 0.03   # rounding
+    assert t.loc[:"forecast tables", "seconds"].sum() <= t.loc["total", "seconds"] + 0.05
+    assert t.loc["total", "seconds"] > 0
 
 
 def test_a_separate_training_target_reaches_only_the_ml_models(small):

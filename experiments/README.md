@@ -68,10 +68,33 @@ run = run_experiment(c)           # the same object as load_run gives
 | which models run | `MODELS=["GARCH-NORMAL", "XGB-Standalone"]`; `model_names(c)` lists them |
 | the test period, for a try-out | `TEST_END="2022-08-31"` |
 | where it is saved | `EXPORT_ROOT="experiments/<article>/results"`; without it, `results/` |
+| whether it is saved | `run_experiment(c, save=False)` keeps the results only in the notebook |
 | the starting point of a new article | `A2 = settings(A1, ...)`, then `settings(A2, TICKER=...)` |
+
+`run.table("timing")` says how long each step and each model took.
 
 `A1` itself is read-only and must stay as it is: the A1 guard compares it with the
 article's runs.
+
+### Changing which models exist
+
+"All models" are those that `build_models` in `volatility_pipeline/experiment/models.py`
+lists from the settings `GARCH_SPECS`, `REALIZED_GARCH_SPECS`, `HYBRID_SPECS`,
+`LSTM_HYBRID_SPECS`, `COMBINER_MODELS` and `GARCH_EW`, plus XGB and LSTM on their own.
+
+- **Another variant of an existing model:** only a setting, e.g.
+  `GARCH_SPECS=[*A1["GARCH_SPECS"], ("GARCH", "ged")]`. The combiners and GARCH-EW then
+  use it too; add `COMBINER_GARCH_SPECS=A1["GARCH_SPECS"]` to keep them as in A1.
+- **A new model:**
+  1. a class in `volatility_pipeline/models/` with `fit(returns, target=None)`,
+     `update(returns)` and `forecast_variance(horizon)`, imported in its `__init__.py`;
+  2. a setting for it in `A1` in `settings.py`, switched off (`None` or `False`);
+  3. in `experiment/models.py`: a line in `build_models`, a group in `group_of` and a
+     colour in `GROUP_COLOURS`.
+- **Changing how a model works** changes A1 too, unless the new behaviour is a setting
+  whose value in `A1` keeps the old one. `python -m pytest --a1` tells.
+
+A new table is one more entry in a function of `volatility_pipeline/experiment/tables.py`.
 
 ## Where a run is saved
 

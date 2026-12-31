@@ -2,6 +2,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from typing import Callable, Literal
 import multiprocessing
+import time
 import numpy as np
 import pandas as pd
 from .metrics import metrics_summary, compute_loss
@@ -49,7 +50,9 @@ class ForecastResult:
     meta: dict = field(default_factory=dict)
     # Facts about how the forecasts were produced, filled by RollingEvaluator:
     # n_refits, and for the ML models the tuning cadence, the number of
-    # searches actually run, and the hyperparameters of the last fit. It is
+    # searches actually run, and the hyperparameters of the last fit; also
+    # `seconds`, the time spent on the first estimation (with the tuning), the
+    # later ones, and the daily updates and forecasts. It is
     # carried on the result because under evaluate_many(n_jobs != 1) the model
     # objects live and die inside worker processes; the result is the only
     # thing that comes back.
@@ -280,8 +283,10 @@ class RollingEvaluator:
         model = None
 
         fit_start = 0
+        seconds = {"first_estimation": 0.0, "re_estimations": 0.0, "daily_updates": 0.0}
 
         for i in range(n_test):
+            started = time.monotonic()
             if i % self.refit_every == 0:
                 if self.window_type == "sliding":
                     # Window of `width` obs ending just before the forecast point.
@@ -327,6 +332,9 @@ class RollingEvaluator:
 
             fc = model.forecast_variance(horizon=self.n_ahead)
             forecasts[i] = float(fc[0])
+            part = ("first_estimation" if i == 0 else
+                    "re_estimations" if i % self.refit_every == 0 else "daily_updates")
+            seconds[part] += time.monotonic() - started
 
         if actuals_series is not None:
             actuals = actuals_series.reindex(test_returns.index).values
@@ -342,7 +350,7 @@ class RollingEvaluator:
             refit_indices=refit_indices,
             proxy=proxy_name,
             train_target=train_target_name,
-            meta=_run_meta(model, len(refit_indices)),
+            meta={**_run_meta(model, len(refit_indices)), "seconds": seconds},
         )
 
     def evaluate_many(
@@ -424,7 +432,8 @@ class RollingEvaluator:
                 results[name] = result
                 if verbose:
                     m = result.metrics()
-                    print(f"  [{name}] done  RMSE={m['RMSE']:.4e}")
+                    took = sum(result.meta["seconds"].values())
+                    print(f"  [{name}] done  RMSE={m['RMSE']:.4e}  ({took:.0f} s)")
 
         # Preserve original spec order
         return {name: results[name] for _, name in specs if name in results}

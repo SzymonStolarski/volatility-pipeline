@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import json
 import warnings
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
@@ -51,11 +51,15 @@ def _read_csv(path: Path) -> pd.DataFrame:
 
 @dataclass(frozen=True)
 class SavedRun:
-    """One saved run. `results` is what the notebook calls `all_results`."""
-    path: Path
+    """
+    One run. `results` is what the notebook calls `all_results`. `path` is its folder, or
+    None for a run that was not saved.
+    """
+    path: Path | None
     record: dict = field(repr=False)                      # run_config.json as written
     results: dict[str, ForecastResult] = field(repr=False)
     groups: dict[str, str] = field(repr=False)            # model -> group, if exported
+    held: dict[str, pd.DataFrame] | None = field(default=None, repr=False)   # tables without files
 
     @property
     def config(self) -> dict:
@@ -72,7 +76,7 @@ class SavedRun:
 
     @property
     def label(self) -> str:
-        return self.config.get("RUN_LABEL") or self.path.name
+        return self.config.get("RUN_LABEL") or (self.path.name if self.path else "not saved")
 
     @property
     def roll_days(self) -> pd.DatetimeIndex:
@@ -81,14 +85,22 @@ class SavedRun:
 
     @property
     def tables(self) -> list[str]:
-        """Names of the tables saved with the run; read one with `table(name)`."""
+        """Names of the run's tables; read one with `table(name)`."""
+        if self.held is not None:
+            return sorted(self.held)
         return sorted(p.stem for p in self.path.glob("*.csv"))
 
     def table(self, name: str) -> pd.DataFrame:
-        """A saved table, as the run computed it (e.g. "dm_vs_benchmark")."""
+        """A table of the run, as the run computed it (e.g. "dm_vs_benchmark")."""
         if name not in self.tables:
-            raise KeyError(f"{self.path.name} has no table {name!r}; it has {self.tables}.")
+            raise KeyError(f"{self.label} has no table {name!r}; it has {self.tables}.")
+        if self.held is not None:
+            return self.held[name].copy()
         return _read_csv(self.path / f"{name}.csv")
+
+    def in_memory(self) -> "SavedRun":
+        """The same run with its tables in memory, so that its folder is not needed."""
+        return replace(self, path=None, held={name: self.table(name) for name in self.tables})
 
     def market_data(self, extra_proxies=()) -> PreparedSeries:
         """
@@ -126,7 +138,8 @@ class SavedRun:
             f"  scored on {r['proxy']}  |  contract rolls: {c.get('ROLL_HANDLING', '?')}  |  "
             f"{window} window, re-estimated every {c.get('REFIT_EVERY', '?')} days",
             f"  run {p['timestamp_utc'][:16].replace('T', ' ')} UTC with code "
-            f"{(p.get('git_commit') or 'unknown')[:7]}  |  {_relative(self.path)}",
+            f"{(p.get('git_commit') or 'unknown')[:7]}  |  "
+            f"{_relative(self.path) if self.path else 'not saved'}",
         ]
         if c.get("RUN_PURPOSE"):
             lines.insert(1, f"  purpose: {c['RUN_PURPOSE']}")
