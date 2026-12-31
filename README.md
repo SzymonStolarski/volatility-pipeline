@@ -15,7 +15,8 @@ inference.
   `experiments/A1_matched_evaluation/helper_notebooks/`.
 - `experiments/README.md` — every kept run, the archive, and where runs are saved.
 - `experiments/Saved_runs.ipynb` — loads saved runs: tables, tests, comparisons and
-  figures without re-running a model.
+  figures without re-running a model. The figures are in
+  `volatility_pipeline/evaluation/figures.py`.
 - `experiments/A1_matched_evaluation/` — article A1: notebooks, package versions and
   how to run them again.
 - `experiments/A1_matched_evaluation/figures/Article_figures.ipynb` — draws the

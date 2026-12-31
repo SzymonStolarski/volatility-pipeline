@@ -6,6 +6,7 @@ and plotted without re-running a model.
                     objects (the same objects a notebook has after an evaluation,
                     so DM, MCS, rescore, ... work on them), its settings and tables
   list_runs         every run under a folder, one row each
+  shared_results    several runs cut to the models and days they have in common
   update_run_index  the table of kept runs in experiments/README.md
 
 Nothing here writes into a run folder, and nothing downloads prices.
@@ -102,15 +103,10 @@ class SavedRun:
         """The same run with its tables in memory, so that its folder is not needed."""
         return replace(self, path=None, held={name: self.table(name) for name in self.tables})
 
-    def market_data(self, extra_proxies=()) -> PreparedSeries:
+    def prices(self) -> pd.DataFrame:
         """
-        Returns and variance proxies, rebuilt from the pinned price file with this
-        run's settings: `.returns`, `.proxies[name]`, `.roll_days`.
-
-        For scoring against something else than the run did, e.g.
-        `rescore(run.results, run.market_data().proxies["squared"], "squared")`.
-        `extra_proxies` adds names from PROXY_REGISTRY. The price file must be the
-        one the run used: a missing file or another SHA-256 is an error.
+        Daily Open, High, Low and Close from the pinned price file. It must be the one
+        the run used: a missing file or another SHA-256 is an error.
         """
         c = self.config
         src = self.record["extra"]["data"]
@@ -124,7 +120,18 @@ class SavedRun:
             raise ValueError(
                 f"{prices} is not the price file this run used: its SHA-256 starts with "
                 f"{info['sha256'][:12]}, the run recorded {str(src.get('sha256'))[:12]}.")
-        return prepare_from_settings(c, ohlc, extra_proxies)
+        return ohlc
+
+    def market_data(self, extra_proxies=()) -> PreparedSeries:
+        """
+        Returns and variance proxies, rebuilt from `prices()` with this run's settings:
+        `.returns`, `.proxies[name]`, `.roll_days`.
+
+        For scoring against something else than the run did, e.g.
+        `rescore(run.results, run.market_data().proxies["squared"], "squared")`.
+        `extra_proxies` adds names from PROXY_REGISTRY.
+        """
+        return prepare_from_settings(self.config, self.prices(), extra_proxies)
 
     def describe(self) -> str:
         """A few lines that say what the run is."""
@@ -199,16 +206,18 @@ def load_run(folder) -> SavedRun:
     return SavedRun(path=path, record=record, results=results, groups=groups)
 
 
-def list_runs(root="experiments") -> pd.DataFrame:
+def list_runs(*roots) -> pd.DataFrame:
     """
-    Every run saved under `root`, oldest first. Pass a row's `path` to load_run.
+    Every run saved under experiments/, oldest first. Pass a row's `path` to load_run.
+    Other folders can be named instead: list_runs("experiments", "results") adds the
+    try-outs. Their `article` is the name of that folder.
 
     Folders whose name starts with "_" are left out (e.g. _identical_copies), as
     is a run record that cannot be read, with a warning.
     """
-    base = resolve_repo_path(root)
+    bases = [resolve_repo_path(r) for r in roots or ("experiments",)]
     rows = []
-    for file in sorted(base.rglob(_RECORD)):
+    for base, file in ((b, f) for b in bases for f in sorted(b.rglob(_RECORD))):
         folder = file.parent
         parts = folder.relative_to(base).parts
         if any(p.startswith(("_", ".")) for p in parts):
@@ -222,7 +231,7 @@ def list_runs(root="experiments") -> pd.DataFrame:
         cut = parts.index("results") if "results" in parts else 0
         ticker = c.get("TICKER") or folder.parent.name
         rows.append({
-            "article": "/".join(parts[:cut]),
+            "article": "/".join(parts[:cut]) or base.name,
             "folder": "/".join(parts[cut + 1:] if "results" in parts else parts),
             "market": MARKET_NAMES.get(ticker, ticker),
             "label": c.get("RUN_LABEL") or "",
@@ -240,6 +249,39 @@ def list_runs(root="experiments") -> pd.DataFrame:
                "test_days", "proxy", "rolls", "window", "path"]
     return (pd.DataFrame(rows, columns=columns)
             .sort_values(["run_utc", "path"]).reset_index(drop=True))
+
+
+def shared_results(runs) -> list[dict[str, ForecastResult]]:
+    """
+    The results of each run, cut to what makes the runs comparable: the models that all
+    of them have, and the test days that all runs of the same market have.
+
+    Without this, a rank among 2 models stands next to a rank among 16, and a mean loss
+    over a calm year next to one over a turbulent year.
+    """
+    runs = list(runs)
+    if not runs:
+        raise ValueError("there are no runs to compare.")
+    models = [m for m in runs[0].results if all(m in run.results for run in runs)]
+    if not models:
+        raise ValueError("these runs have no model in common.")
+    days = {}
+    for run in runs:
+        index = run.results[models[0]].forecasts.index
+        days[run.ticker] = days.get(run.ticker, index).intersection(index)
+    for ticker, index in days.items():
+        if not len(index):
+            raise ValueError(f"the {MARKET_NAMES.get(ticker, ticker)} runs have no test day in common.")
+    return [{m: replace(run.results[m], forecasts=run.results[m].forecasts[days[run.ticker]],
+                        actuals=run.results[m].actuals[days[run.ticker]]) for m in models}
+            for run in runs]
+
+
+def run_names(runs) -> list[str]:
+    """"Brent, main" for each run; runs that would share a name get their folder's name."""
+    names = [f"{run.market}, {run.label}" for run in runs]
+    return [f"{run.market}, {run.path.name}" if names.count(name) > 1 and run.path else name
+            for name, run in zip(names, runs)]
 
 
 def _cell(text) -> str:

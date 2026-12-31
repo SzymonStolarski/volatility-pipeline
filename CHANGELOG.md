@@ -13,6 +13,9 @@ of every folder.
 - `A2_main.ipynb` runs setups written as differences from A1.
 - `RollingEvaluator.evaluate_many`: reports progress on request; when a model fails or the
   notebook is stopped, the other models end at once instead of running on.
+- `volatility_pipeline/evaluation/figures.py`: eight figures of saved runs, shown in
+  `experiments/Saved_runs.ipynb`. That notebook now also finds try-outs in `results/`, and
+  compares runs only on the models and test days they share.
 
 ## December 2026 — A1 frozen, folders regrouped (no result changes)
 

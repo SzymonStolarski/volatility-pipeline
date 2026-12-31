@@ -94,6 +94,15 @@ def test_list_runs_finds_kept_runs_only(tmp_path):
     assert list_runs(tmp_path / "A2" / "nothing-here").empty
 
 
+def test_try_outs_are_listed_when_their_folder_is_named(tmp_path):
+    _save(tmp_path / "experiments" / "A2" / "results" / "BZ=F" / "2027-01-04_0900_main")
+    _save(tmp_path / "results" / "BZ=F" / "2027-01-04_1000_quick-main", RUN_LABEL="quick-main")
+    runs = list_runs(tmp_path / "experiments", tmp_path / "results").set_index("article")
+    assert runs["folder"].to_dict() == {"A2": "BZ=F/2027-01-04_0900_main",
+                                        "results": "BZ=F/2027-01-04_1000_quick-main"}
+    assert load_run(runs.loc["results", "path"]).label == "quick-main"
+
+
 def test_the_index_adds_runs_and_keeps_text_written_by_hand(tmp_path):
     readme = tmp_path / "README.md"
     readme.write_text(f"# Runs\n\nabove\n\n{_INDEX_START}\n{_INDEX_END}\n\nbelow\n")

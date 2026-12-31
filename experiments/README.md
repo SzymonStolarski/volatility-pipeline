@@ -125,18 +125,33 @@ RUN_PURPOSE = "robustness: sliding window of 500 days"
 ## Using a saved run
 
 `Saved_runs.ipynb` in this folder shows the usual steps: list the runs, load one,
-rebuild its tables, compare several, score against another proxy. In any notebook:
+rebuild its tables, draw its figures, compare several, score against another proxy. In any
+notebook:
 
 ```python
 from volatility_pipeline.evaluation import list_runs, load_run
 
 list_runs()                       # all runs under experiments/
+list_runs("experiments", "results")    # with the try-outs
 run = load_run("experiments/A1_matched_evaluation/results/BZ=F/2026-10-11_1724_main")
 run.results                       # the same as all_results in the notebook of the run
 run.config["ROLL_HANDLING"]       # any setting of the run
 run.table("dm_vs_benchmark")      # a saved table; run.tables lists the names
 run.market_data().proxies["squared"]   # returns and proxies, from the local prices
 ```
+
+The figures take a run, saved or not:
+
+```python
+from volatility_pipeline.evaluation import figures
+
+figures.ranking(run)              # every model against the benchmark, with DM and MCS
+figures.cumulative_loss(run, ["RealGARCH-garman_klass_overnight", "XGB-COMB"])
+figures.runs_and_models([run, other_run])   # only shared models and test days
+figures.ranking(run).savefig("ranking.pdf")
+```
+
+`shared_results(runs)` gives the results behind the last comparison.
 
 `load_run` checks the files against each other and stops if one was changed or is
 incomplete. A folder whose name starts with `_` is not listed.
