@@ -14,16 +14,19 @@ from typing import Mapping
 import pandas as pd
 
 from ..data import PreparedSeries, describe_source, load_ohlc, prepare_from_settings
+from ..evaluation.saved_runs import MARKET_NAMES
 from ..evaluation import (
     ForecastResult, RollingEvaluator, SavedRun, equal_weight_combination, export_run, load_run,
     run_directory,
 )
 from .models import EQUAL_WEIGHT, build_models, garch_name, group_of, model_names
+from .progress import progress_view
 from .settings import differences, settings
 from .tables import data_tables, forecast_tables, insample_tables
 
 
-def forecast(c: Mapping, data: PreparedSeries, verbose: bool = True) -> dict[str, ForecastResult]:
+def forecast(c: Mapping, data: PreparedSeries, verbose: bool = True,
+             progress=None) -> dict[str, ForecastResult]:
     """
     One-day forecasts of every model over the test period: {name: ForecastResult}.
 
@@ -47,7 +50,7 @@ def forecast(c: Mapping, data: PreparedSeries, verbose: bool = True) -> dict[str
         actuals_series=data.proxies[c["VARIANCE_PROXY"]],
         # Only XGB and LSTM learn from this; the GARCH models do not look at it.
         train_target_series=data.proxies[c["ML_TARGET_PROXY"]] if c["ML_TARGET_PROXY"] else None,
-        verbose=verbose, n_jobs=c["PARALLEL_JOBS"])
+        verbose=verbose, n_jobs=c["PARALLEL_JOBS"], progress=progress)
     if EQUAL_WEIGHT in names:
         results[EQUAL_WEIGHT] = equal_weight_combination(results, members, name=EQUAL_WEIGHT)
     return {n: results[n] for n in names}
@@ -62,7 +65,8 @@ def run_experiment(c: Mapping, save: bool = True, verbose: bool = True) -> Saved
     what you will find on disk later. With save=False you get the same object and no
     folder is kept: the results are gone when the notebook is closed.
 
-    `run.table("timing")` says how long each step and each model took.
+    `run.table("timing")` says how long each step and each model took. verbose=False shows
+    no progress.
     """
     c = settings(c)
     for name in ("TICKER", "RUN_LABEL") if save else ("TICKER",):
@@ -70,15 +74,26 @@ def run_experiment(c: Mapping, save: bool = True, verbose: bool = True) -> Saved
             raise ValueError(f"{name} is not set, e.g. settings(A1, TICKER='BZ=F', RUN_LABEL='main').")
     names = model_names(c)
     folder = run_directory(c["EXPORT_ROOT"], c["TICKER"], c["RUN_LABEL"]) if save else None
-    say = print if verbose else (lambda *a: None)
+    market = MARKET_NAMES.get(c["TICKER"], c["TICKER"])
+    view = progress_view(f"{market}, {c['RUN_LABEL'] or 'no label'} ({len(names)} models)",
+                         names, c["TEST_LOSS"], verbose)
+    try:
+        return _run(c, names, folder, view)
+    except BaseException as error:          # the stop button too
+        view.stopped(error)
+        raise
+
+
+def _run(c: dict, names: list[str], folder, view) -> SavedRun:
     start = time.monotonic()
     seconds = {}
 
     def timed(step, work, *args):
+        view.step(step)
         began = time.monotonic()
         out = work(*args)
         seconds[step] = time.monotonic() - began
-        say(f"[{_clock(time.monotonic() - start)}] {step}: {seconds[step]:.1f} s")
+        view.step_done(step, seconds[step])
         return out
 
     def export(directory, tables):
@@ -87,42 +102,47 @@ def run_experiment(c: Mapping, save: bool = True, verbose: bool = True) -> Saved
             extra={"data": source, "roll_days": [str(d.date()) for d in data.roll_days]},
             metrics=c["REPORT_METRICS"])
 
-    say(f"{c['TICKER']}, {c['RUN_LABEL'] or 'no label'}: {len(names)} models")
     for name, (a1, now) in differences(c).items():
-        say(f"  {name}: {now!r}   (A1: {a1!r})")
+        view.note(f"{name}: {now!r}   (A1: {a1!r})")
     prices, source = load_ohlc(c["TICKER"], c["FULL_DATA_START"], c["FULL_DATA_END"],
                                snapshot=c["DATA_SNAPSHOT"], directory=c["DATA_SNAPSHOT_DIR"])
-    say(describe_source(source))
+    for line in describe_source(source).splitlines():
+        view.note(line.strip())
 
     data = timed("returns and proxies", prepare_from_settings, c, prices)
     tables = timed("data tables", data_tables, c, data)
     tables |= timed("in-sample tables", insample_tables, c, data, names)
-    results = timed("forecasts", forecast, c, data, verbose)
-    if save:
+    results = timed("forecasts", forecast, c, data, view.print_models, view.on_models)
+    if folder:
         export(folder, tables)              # hours of forecasts survive a test that fails
     tables |= timed("forecast tables", forecast_tables, c, data, results)
     tables["timing"] = _timing(seconds, results, time.monotonic() - start)
 
-    if save:
+    if folder:
         run = load_run(export(folder, tables))
     else:                                   # written, read back and removed
         with TemporaryDirectory() as directory:
             run = load_run(export(directory, tables)).in_memory()
-    say(f"[{_clock(time.monotonic() - start)}] " + (f"saved to {run.path}" if save else "not saved"))
+    loss = {n: r.loss_series(c["TEST_LOSS"]).mean() for n, r in results.items()}
+    best = min(loss, key=loss.get)
+    view.finish(f"lowest {c['TEST_LOSS'].upper()} {best} ({loss[best]:.4f}), "
+                + (f"saved to {folder}" if folder else "not saved"))
     return run
-
-
-def _clock(seconds: float) -> str:
-    return f"{int(seconds // 60):3d}:{int(seconds % 60):02d}"
 
 
 def _timing(steps: dict, results: dict, total: float) -> pd.DataFrame:
     """
-    Seconds per step and, for each model, what they were spent on. The models run at the
-    same time, so theirs add up to more than the step "forecasts".
+    Seconds per step, and below "forecasts" per model and what they were spent on. The
+    models run at the same time, so theirs add up to more than the step.
     """
-    rows = {step: {"seconds": s} for step, s in steps.items()} | {"total": {"seconds": total}}
-    for name, r in results.items():
-        if "seconds" in r.meta:
-            rows[name] = {"seconds": sum(r.meta["seconds"].values()), **r.meta["seconds"]}
-    return pd.DataFrame(rows).T.rename_axis("step").round(2)
+    rows = {}
+    for step, s in steps.items():
+        rows[step] = {"part_of": "run", "seconds": round(s, 2)}
+        if step == "forecasts":
+            for name, r in results.items():
+                if "seconds" in r.meta:
+                    parts = r.meta["seconds"]
+                    rows[name] = {"part_of": "forecasts", "seconds": round(sum(parts.values()), 2),
+                                  **{k: round(v, 2) for k, v in parts.items()}}
+    rows["total"] = {"part_of": "", "seconds": round(total, 2)}
+    return pd.DataFrame.from_dict(rows, orient="index").rename_axis("step")

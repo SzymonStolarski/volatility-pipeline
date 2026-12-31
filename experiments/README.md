@@ -71,7 +71,11 @@ run = run_experiment(c)           # the same object as load_run gives
 | whether it is saved | `run_experiment(c, save=False)` keeps the results only in the notebook |
 | the starting point of a new article | `A2 = settings(A1, ...)`, then `settings(A2, TICKER=...)` |
 
-`run.table("timing")` says how long each step and each model took.
+Before running, `describe_models(c)` (or several setups: `describe_models(*SETUPS)`) lists the
+models, what each is built from and which setup runs it. While running, a notebook shows one
+table per run with the progress of every model; a script prints lines. Afterwards,
+`run.table("timing")` says how long each step and each model took, and `timing_summary(runs)`
+adds up several runs.
 
 `A1` itself is read-only and must stay as it is: the A1 guard compares it with the
 article's runs.

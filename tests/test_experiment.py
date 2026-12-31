@@ -15,9 +15,10 @@ import pytest
 from volatility_pipeline.data import load_ohlc, prepare_from_settings, repo_root
 from volatility_pipeline.evaluation import collect_config, run_directory
 from volatility_pipeline.experiment import (
-    A1, GROUP_COLOURS, build_models, differences, forecast, group_of, model_names, run_experiment,
-    settings,
+    A1, GROUP_COLOURS, build_models, describe_models, differences, duration, forecast, group_of,
+    model_names, run_experiment, settings, timing_summary,
 )
+from volatility_pipeline.experiment.progress import NotebookView
 from volatility_pipeline.experiment.settings import RUN_SETTINGS, _plain
 
 
@@ -117,6 +118,30 @@ def test_the_settings_reach_the_models():
     assert made["EGARCH-T"].o == 0
 
 
+def test_the_overview_has_a_row_per_version_of_a_model():
+    brent = settings(A1, TICKER="BZ=F", RUN_LABEL="main")
+    fewer = settings(A1, TICKER="NG=F", RUN_LABEL="fewer", XGB_TUNE="never",
+                     GARCH_SPECS=[s for s in A1["GARCH_SPECS"] if s != ("FIGARCH", "t")])
+    alone = describe_models(brent)
+    assert list(alone.index) == model_names(brent) and (alone["Brent, main"] == "✓").all()
+    assert alone.loc["XGB-COMB", "inputs"] == (
+        "10 days of returns and their squares + all 10 GARCH models")
+    assert alone.loc["XGB-COMB", "tuning"] == "once, 50 trials"
+    assert alone.loc["GARCH-T", "learns to forecast"] == "returns (likelihood)"
+
+    both = describe_models(brent, fewer)
+    for c, column in ((brent, "Brent, main"), (fewer, "Henry Hub, fewer")):
+        assert sorted(both.index[both[column] == "✓"]) == sorted(model_names(c))
+    changed = both.index[both.index.duplicated()]
+    assert set(changed) == {"XGB-Standalone", "GARCH-EW", "XGB-COMB", "LSTM-COMB"}
+    assert list(both.loc["XGB-Standalone", "tuning"]) == ["once, 50 trials", "none"]
+
+    kept = settings(A1, TICKER="BZ=F", GARCH_SPECS=[*A1["GARCH_SPECS"], ("GARCH", "ged")],
+                    COMBINER_GARCH_SPECS=A1["GARCH_SPECS"])
+    assert describe_models(kept).loc["GARCH-EW", "inputs"] == (
+        "mean of 10 GARCH models, without GARCH-GED")
+
+
 # ---------------------------------------------------------------------------
 # A whole run, on made-up prices
 # ---------------------------------------------------------------------------
@@ -174,13 +199,53 @@ def test_a_run_without_saving_gives_the_same_and_leaves_no_files(small, tmp_path
 def test_the_timing_table_covers_steps_and_models(small):
     t = run_experiment(small, save=False, verbose=False).table("timing")
     assert list(t.index) == [
-        "returns and proxies", "data tables", "in-sample tables", "forecasts", "forecast tables",
-        "total", "GARCH-NORMAL", "RealGARCH-garman_klass_overnight"]
+        "returns and proxies", "data tables", "in-sample tables", "forecasts",
+        "GARCH-NORMAL", "RealGARCH-garman_klass_overnight", "forecast tables", "total"]
     parts = ["first_estimation", "re_estimations", "daily_updates"]
-    models = t.loc["GARCH-NORMAL":]
+    models = t[t["part_of"] == "forecasts"]
+    assert list(models.index) == ["GARCH-NORMAL", "RealGARCH-garman_klass_overnight"]
     assert (models[parts].sum(axis=1) - models["seconds"]).abs().max() < 0.03   # rounding
-    assert t.loc[:"forecast tables", "seconds"].sum() <= t.loc["total", "seconds"] + 0.05
-    assert t.loc["total", "seconds"] > 0
+    steps = t[t["part_of"] == "run"]
+    assert 0 < steps["seconds"].sum() <= t.loc["total", "seconds"] + 0.05
+
+
+def test_the_timing_summary_adds_up_the_runs(small):
+    runs = [run_experiment(settings(small, RUN_LABEL=label), save=False, verbose=False)
+            for label in ("one", "two")]
+    t = timing_summary(runs)
+    assert list(t.index) == ["Brent, one", "Brent, two", "all runs"]
+    assert t.columns[-1] == "total" and "GARCH-NORMAL" not in t.columns
+    assert t.loc["Brent, one", "total"] == runs[0].table("timing").loc["total", "seconds"]
+    assert np.allclose(t.loc["all runs"], t.iloc[:2].sum())
+
+
+@pytest.mark.parametrize("seconds, text", [
+    (0, "0.0 s"), (59.94, "59.9 s"), (59.96, "1:00 min"), (332.4, "5:32 min"), (3910, "1:05:10 h")])
+def test_durations_are_written_for_reading(seconds, text):
+    assert duration(seconds) == text
+
+
+class _Screen:
+    def update(self, html):
+        self.html = html.data
+
+
+def test_the_notebook_view_shows_each_model_and_folds_when_finished(small):
+    prices, _ = load_ohlc(small["TICKER"], small["FULL_DATA_START"], small["FULL_DATA_END"],
+                          directory=small["DATA_SNAPSHOT_DIR"])
+    results = forecast(small, prepare_from_settings(small, prices), verbose=False)
+    view = NotebookView("Brent, <small>", model_names(small), "qlike", handle=_Screen())
+    view.step("forecasts")
+    view.on_models({"GARCH-NORMAL": 48, "RealGARCH-garman_klass_overnight": 12, "GARCH-T": -1}, 48,
+                   {"GARCH-NORMAL": results["GARCH-NORMAL"]})
+    now = view.handle.html
+    assert "12 of 48 days" in now and "waiting" in now and "Brent, &lt;small&gt;" in now
+    assert f"{results['GARCH-NORMAL'].metrics()['QLIKE']:.4f}" in now
+    assert "GARCH-T" in now and "GARCH-EW" in now and "<details>" not in now
+    view.finish("not saved")
+    assert "<details>" in view.handle.html and "not saved</summary>" in view.handle.html
+    view.stopped(KeyboardInterrupt())
+    assert "stopped" in view.handle.html
 
 
 def test_a_separate_training_target_reaches_only_the_ml_models(small):

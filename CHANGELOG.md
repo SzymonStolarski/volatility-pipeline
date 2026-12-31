@@ -11,6 +11,8 @@ of every folder.
   which builds the models, forecasts, computes the tables and saves the run. The
   numbers are those of `A1_main.ipynb`, which keeps its own code.
 - `A2_main.ipynb` runs setups written as differences from A1.
+- `RollingEvaluator.evaluate_many`: reports progress on request; when a model fails or the
+  notebook is stopped, the other models end at once instead of running on.
 
 ## December 2026 — A1 frozen, folders regrouped (no result changes)
 
