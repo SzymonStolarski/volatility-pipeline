@@ -8,6 +8,7 @@ refit_every=10 that made 90% of a supposedly one-step-ahead evaluation stale,
 and produced exactly n_test/refit_every distinct forecasts.
 """
 from functools import partial
+import time
 
 import numpy as np
 import pandas as pd
@@ -303,3 +304,44 @@ def test_train_target_survives_the_parallel_path(data):
                            train_target_series=target, verbose=False, n_jobs=2)["xgb"]
     assert par.train_target == "squared"
     pd.testing.assert_series_equal(seq.forecasts, par.forecasts)
+
+
+# --------------------------------------------------------------------------
+# Progress of the models while they run
+# --------------------------------------------------------------------------
+
+@pytest.mark.parametrize("n_jobs", [1, 2])
+def test_progress_counts_the_days_and_leaves_the_forecasts_alone(data, n_jobs):
+    train, test, proxy = data
+    specs = [(partial(make_garch, "GARCH", d), d) for d in ("normal", "t")]
+    evaluator = RollingEvaluator(refit_every=REFIT)
+    seen = []
+    with_progress = evaluator.evaluate_many(
+        specs, train, test, proxy, verbose=False, n_jobs=n_jobs,
+        progress=lambda days, n_days, results: seen.append((days, n_days, list(results))))
+    assert seen[-1] == ({"normal": 200, "t": 200}, 200, seen[-1][2])
+    assert sorted(seen[-1][2]) == ["normal", "t"]
+    for before, after in zip(seen, seen[1:]):
+        assert all(after[0][n] >= before[0][n] for n in ("normal", "t"))
+    without = evaluator.evaluate_many(specs, train, test, proxy, verbose=False, n_jobs=n_jobs)
+    for name, result in without.items():
+        assert result.forecasts.equals(with_progress[name].forecasts)
+
+
+class _Broken:
+    def fit(self, returns, target=None):
+        raise RuntimeError("made-up failure")
+
+
+class _Slow:
+    def fit(self, returns, target=None):
+        time.sleep(60)
+
+
+def test_a_failing_model_ends_the_others_at_once(data):
+    train, test, proxy = data
+    started = time.monotonic()
+    with pytest.raises(RuntimeError, match="made-up failure"):
+        RollingEvaluator().evaluate_many([(_Slow, "slow"), (_Broken, "broken")], train, test, proxy,
+                                         verbose=False, n_jobs=2)
+    assert time.monotonic() - started < 40

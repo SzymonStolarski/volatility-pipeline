@@ -1,7 +1,9 @@
 from __future__ import annotations
 from dataclasses import dataclass, field, replace
+from functools import partial
 from typing import Callable, Literal
 import multiprocessing
+import time
 import numpy as np
 import pandas as pd
 from .metrics import metrics_summary, compute_loss
@@ -12,6 +14,16 @@ from .metrics import metrics_summary, compute_loss
 # Must NOT be a lambda or a nested function.
 # ---------------------------------------------------------------------------
 
+# In a worker process: the shared list of test days done, one number per model, from
+# which evaluate_many reports progress. -1: not started; 0: in the first estimation.
+_days_done = None
+
+
+def _share_days_done(days_done) -> None:
+    global _days_done
+    _days_done = days_done
+
+
 def _evaluate_spec(
     evaluator: "RollingEvaluator",
     factory: Callable,
@@ -20,13 +32,16 @@ def _evaluate_spec(
     test_returns: pd.Series,
     actuals_series: pd.Series | None = None,
     train_target_series: pd.Series | None = None,
+    position: int = 0,
 ) -> tuple[str, "ForecastResult"]:
     """Worker function for parallel evaluation of a single model spec."""
+    def on_day(days):
+        _days_done[position] = days
     return name, evaluator.evaluate(
         factory, name, train_returns, test_returns,
         actuals_series=actuals_series,
         train_target_series=train_target_series,
-        verbose=False,
+        verbose=False, on_day=on_day,
     )
 
 
@@ -49,7 +64,9 @@ class ForecastResult:
     meta: dict = field(default_factory=dict)
     # Facts about how the forecasts were produced, filled by RollingEvaluator:
     # n_refits, and for the ML models the tuning cadence, the number of
-    # searches actually run, and the hyperparameters of the last fit. It is
+    # searches actually run, and the hyperparameters of the last fit; also
+    # `seconds`, the time spent on the first estimation (with the tuning), the
+    # later ones, and the daily updates and forecasts. It is
     # carried on the result because under evaluate_many(n_jobs != 1) the model
     # objects live and die inside worker processes; the result is the only
     # thing that comes back.
@@ -191,6 +208,7 @@ class RollingEvaluator:
         actuals_series: pd.Series | None = None,
         train_target_series: pd.Series | None = None,
         verbose: bool = False,
+        on_day: Callable[[int], None] | None = None,
     ) -> ForecastResult:
         """
         Run the evaluation loop.
@@ -232,7 +250,10 @@ class RollingEvaluator:
                          Must cover the training window; a series that does not
                          raises, rather than quietly training on something else.
         verbose        : print a line each time the model is re-fitted
+        on_day         : called with the number of test days done, first with 0
         """
+        on_day = on_day or (lambda days: None)
+        on_day(0)
         all_returns = pd.concat([train_returns, test_returns])
         n_train = len(train_returns)
         n_test = len(test_returns)
@@ -280,8 +301,10 @@ class RollingEvaluator:
         model = None
 
         fit_start = 0
+        seconds = {"first_estimation": 0.0, "re_estimations": 0.0, "daily_updates": 0.0}
 
         for i in range(n_test):
+            started = time.monotonic()
             if i % self.refit_every == 0:
                 if self.window_type == "sliding":
                     # Window of `width` obs ending just before the forecast point.
@@ -327,6 +350,10 @@ class RollingEvaluator:
 
             fc = model.forecast_variance(horizon=self.n_ahead)
             forecasts[i] = float(fc[0])
+            part = ("first_estimation" if i == 0 else
+                    "re_estimations" if i % self.refit_every == 0 else "daily_updates")
+            seconds[part] += time.monotonic() - started
+            on_day(i + 1)
 
         if actuals_series is not None:
             actuals = actuals_series.reindex(test_returns.index).values
@@ -342,7 +369,7 @@ class RollingEvaluator:
             refit_indices=refit_indices,
             proxy=proxy_name,
             train_target=train_target_name,
-            meta=_run_meta(model, len(refit_indices)),
+            meta={**_run_meta(model, len(refit_indices)), "seconds": seconds},
         )
 
     def evaluate_many(
@@ -354,6 +381,7 @@ class RollingEvaluator:
         train_target_series: pd.Series | None = None,
         verbose: bool = True,
         n_jobs: int = 1,
+        progress: Callable[[dict, int, dict], None] | None = None,
     ) -> dict[str, ForecastResult]:
         """
         Evaluate multiple models, optionally in parallel.
@@ -375,6 +403,9 @@ class RollingEvaluator:
                          1  → sequential (default, safe with any factory).
                          -1 → use all available CPU cores.
                          N  → use N worker processes.
+        progress       : called about once a second, and at the end, with
+                         {name: test days done, -1 before it starts}, the number of
+                         test days, and {name: result} of the finished models.
 
         Notes
         -----
@@ -383,18 +414,34 @@ class RollingEvaluator:
         the same order as *specs* regardless of completion order.
         Verbose per-step output is suppressed in workers; a single summary
         line is printed per model once it completes.
+
+        A model that fails, or the notebook's stop button, ends the other models
+        at once.
         """
+        names = [name for _, name in specs]
         if n_jobs == 1:
             results: dict[str, ForecastResult] = {}
-            for factory, name in specs:
+            days_done = [-1] * len(specs)
+            last_report = 0.0
+
+            def report(position, days):
+                nonlocal last_report
+                days_done[position] = days
+                if progress and time.monotonic() - last_report >= 1:
+                    progress(dict(zip(names, days_done)), len(test_returns), results)
+                    last_report = time.monotonic()
+
+            for position, (factory, name) in enumerate(specs):
                 if verbose:
                     print(f"Evaluating {name}...")
                 results[name] = self.evaluate(
                     factory, name, train_returns, test_returns,
                     actuals_series=actuals_series,
                     train_target_series=train_target_series,
-                    verbose=verbose,
+                    verbose=verbose, on_day=partial(report, position),
                 )
+            if progress:
+                progress(dict(zip(names, days_done)), len(test_returns), results)
             return results
 
         # ------------------------------------------------------------------
@@ -407,24 +454,37 @@ class RollingEvaluator:
                 f"on {workers} worker process(es)..."
             )
 
-        from concurrent.futures import ProcessPoolExecutor, as_completed
+        from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 
         results: dict[str, ForecastResult] = {}
-        with ProcessPoolExecutor(max_workers=workers) as executor:
+        days_done = multiprocessing.Array("i", [-1] * len(specs), lock=False)
+        with ProcessPoolExecutor(max_workers=workers, initializer=_share_days_done,
+                                 initargs=(days_done,)) as executor:
             future_to_name = {
                 executor.submit(
                     _evaluate_spec, self, factory, name,
                     train_returns, test_returns, actuals_series,
-                    train_target_series,
+                    train_target_series, position,
                 ): name
-                for factory, name in specs
+                for position, (factory, name) in enumerate(specs)
             }
-            for future in as_completed(future_to_name):
-                name, result = future.result()
-                results[name] = result
-                if verbose:
-                    m = result.metrics()
-                    print(f"  [{name}] done  RMSE={m['RMSE']:.4e}")
+            running = set(future_to_name)
+            try:
+                while running:
+                    finished, running = wait(running, timeout=1 if progress else None,
+                                             return_when=FIRST_COMPLETED)
+                    for future in finished:
+                        name, result = future.result()
+                        results[name] = result
+                        if verbose:
+                            m = result.metrics()
+                            took = sum(result.meta["seconds"].values())
+                            print(f"  [{name}] done  RMSE={m['RMSE']:.4e}  ({took:.0f} s)")
+                    if progress:
+                        progress(dict(zip(names, days_done)), len(test_returns), results)
+            except BaseException:
+                executor.terminate_workers()
+                raise
 
         # Preserve original spec order
         return {name: results[name] for _, name in specs if name in results}

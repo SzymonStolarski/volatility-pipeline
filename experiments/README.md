@@ -48,9 +48,61 @@ The columns "What it is" and "Notebook" are written by hand and never overwritte
 Details and commits: `../CHANGELOG.md`. These notebooks are records: they were
 written for older versions of the package, and some no longer run with today's.
 
+## Starting a run
+
+`A2_main.ipynb` in the repository root runs setups that are written as differences from
+A1. The same from any notebook, or from a script with the call below
+`if __name__ == "__main__":`
+
+```python
+from volatility_pipeline.experiment import A1, run_experiment, settings
+
+c = settings(A1, TICKER="NG=F", RUN_LABEL="sliding500", RUN_PURPOSE="sliding window of 500 days",
+             WINDOW_TYPE="sliding", WINDOW_SIZE=500)
+run = run_experiment(c)           # the same object as load_run gives
+```
+
+| To change | Do this |
+|---|---|
+| a setting of one run | name it in `settings(A1, ...)`; all names are in `volatility_pipeline/experiment/settings.py` |
+| which models run | `MODELS=["GARCH-NORMAL", "XGB-Standalone"]`; `model_names(c)` lists them |
+| the test period, for a try-out | `TEST_END="2022-08-31"` |
+| where it is saved | `EXPORT_ROOT="experiments/<article>/results"`; without it, `results/` |
+| whether it is saved | `run_experiment(c, save=False)` keeps the results only in the notebook |
+| the starting point of a new article | `A2 = settings(A1, ...)`, then `settings(A2, TICKER=...)` |
+
+Before running, `describe_models(c)` (or several setups: `describe_models(*SETUPS)`) lists the
+models, what each is built from and which setup runs it. While running, a notebook shows one
+table per run with the progress of every model; a script prints lines. Afterwards,
+`run.table("timing")` says how long each step and each model took, and `timing_summary(runs)`
+adds up several runs.
+
+`A1` itself is read-only and must stay as it is: the A1 guard compares it with the
+article's runs.
+
+### Changing which models exist
+
+"All models" are those that `build_models` in `volatility_pipeline/experiment/models.py`
+lists from the settings `GARCH_SPECS`, `REALIZED_GARCH_SPECS`, `HYBRID_SPECS`,
+`LSTM_HYBRID_SPECS`, `COMBINER_MODELS` and `GARCH_EW`, plus XGB and LSTM on their own.
+
+- **Another variant of an existing model:** only a setting, e.g.
+  `GARCH_SPECS=[*A1["GARCH_SPECS"], ("GARCH", "ged")]`. The combiners and GARCH-EW then
+  use it too; add `COMBINER_GARCH_SPECS=A1["GARCH_SPECS"]` to keep them as in A1.
+- **A new model:**
+  1. a class in `volatility_pipeline/models/` with `fit(returns, target=None)`,
+     `update(returns)` and `forecast_variance(horizon)`, imported in its `__init__.py`;
+  2. a setting for it in `A1` in `settings.py`, switched off (`None` or `False`);
+  3. in `experiment/models.py`: a line in `build_models`, a group in `group_of` and a
+     colour in `GROUP_COLOURS`.
+- **Changing how a model works** changes A1 too, unless the new behaviour is a setting
+  whose value in `A1` keeps the old one. `python -m pytest --a1` tells.
+
+A new table is one more entry in a function of `volatility_pipeline/experiment/tables.py`.
+
 ## Where a run is saved
 
-`EXPORT_ROOT` in a notebook's settings cell decides it. The path starts at the
+`EXPORT_ROOT` in the settings decides it. The path starts at the
 repository root, wherever the notebook itself is:
 
 ```python
@@ -63,8 +115,8 @@ timed when the settings cell runs, so a re-run never overwrites an earlier one.
 For a new article, create `experiments/<article>/` and set `EXPORT_ROOT` to its
 `results/`.
 
-To record why a run was made, add a line below `RUN_LABEL`. It is saved with the
-run and fills "What it is" in the table above:
+To record why a run was made, set `RUN_PURPOSE` (in an A1 notebook, add a line below
+`RUN_LABEL`). It is saved with the run and fills "What it is" in the table above:
 
 ```python
 RUN_PURPOSE = "robustness: sliding window of 500 days"
@@ -73,18 +125,33 @@ RUN_PURPOSE = "robustness: sliding window of 500 days"
 ## Using a saved run
 
 `Saved_runs.ipynb` in this folder shows the usual steps: list the runs, load one,
-rebuild its tables, compare several, score against another proxy. In any notebook:
+rebuild its tables, draw its figures, compare several, score against another proxy. In any
+notebook:
 
 ```python
 from volatility_pipeline.evaluation import list_runs, load_run
 
 list_runs()                       # all runs under experiments/
+list_runs("experiments", "results")    # with the try-outs
 run = load_run("experiments/A1_matched_evaluation/results/BZ=F/2026-10-11_1724_main")
 run.results                       # the same as all_results in the notebook of the run
 run.config["ROLL_HANDLING"]       # any setting of the run
 run.table("dm_vs_benchmark")      # a saved table; run.tables lists the names
 run.market_data().proxies["squared"]   # returns and proxies, from the local prices
 ```
+
+The figures take a run, saved or not:
+
+```python
+from volatility_pipeline.evaluation import figures
+
+figures.ranking(run)              # every model against the benchmark, with DM and MCS
+figures.cumulative_loss(run, ["RealGARCH-garman_klass_overnight", "XGB-COMB"])
+figures.runs_and_models([run, other_run])   # only shared models and test days
+figures.ranking(run).savefig("ranking.pdf")
+```
+
+`shared_results(runs)` gives the results behind the last comparison.
 
 `load_run` checks the files against each other and stops if one was changed or is
 incomplete. A folder whose name starts with `_` is not listed.

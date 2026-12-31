@@ -231,3 +231,17 @@ def prepare_series(
         diagnostics=diagnostics,
         roll_report=report,
     )
+
+
+def prepare_from_settings(c, ohlc: pd.DataFrame, extra_proxies=()) -> PreparedSeries:
+    """
+    `prepare_series` with the settings `c` of a run (names as in A1_main.ipynb), on a
+    PeriodIndex. `ohlc` is what `load_ohlc` returns.
+    """
+    used = [c["VARIANCE_PROXY"], c.get("ML_TARGET_PROXY"), *(c.get("REALIZED_GARCH_SPECS") or [])]
+    return prepare_series(
+        ohlc["Open"], ohlc["High"], ohlc["Low"], ohlc["Close"],
+        proxies=[p for p in used if p] + list(extra_proxies),
+        train_end=c["TRAIN_END"], roll_rule=c["TICKER"],
+        roll_handling=c["ROLL_HANDLING"], floor_q=c["PROXY_FLOOR_Q"],
+    ).to_period_index()
