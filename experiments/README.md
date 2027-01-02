@@ -86,7 +86,7 @@ article's runs.
 ### Changing which models exist
 
 "All models" are those that `build_models` in `volatility_pipeline/experiment/models.py`
-lists from the settings `GARCH_SPECS`, `REALIZED_GARCH_SPECS`, `HYBRID_SPECS`,
+lists from the settings `GARCH_SPECS`, `REALIZED_GARCH_SPECS`, `XGB_HYBRID_SPECS`,
 `LSTM_HYBRID_SPECS`, `COMBINER_MODELS` and `GARCH_EW`, plus XGB and LSTM on their own.
 
 - **Another variant of an existing model:** only a setting, e.g.

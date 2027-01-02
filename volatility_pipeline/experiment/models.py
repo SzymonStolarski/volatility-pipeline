@@ -68,16 +68,14 @@ def build_models(c: Mapping, measures: Mapping) -> dict[str, Callable | None]:
             search_space=c[f"{prefix}_SEARCH_SPACE"], target_floor_q=c["ML_TARGET_FLOOR_Q"],
             seed=c["RANDOM_SEED"], final_seed=seed(c, in_a1=0), **inputs)
 
-    def lstm(cls, **inputs):
+    def lstm(cls, prefix, **inputs):
+        own = ("tune", "n_trials", "search_space", "lookback", "hidden_size", "num_layers", "dropout",
+               "lr", "max_epochs", "patience", "batch_size", "val_fraction", "winsor_limits",
+               "retransform")
         return tuned_factory(
-            cls, tune=c["LSTM_TUNE"], n_trials=c["LSTM_N_TRIALS"],
-            search_space=c["LSTM_SEARCH_SPACE"], lookback=c["LSTM_LOOKBACK"],
-            hidden_size=c["LSTM_HIDDEN_SIZE"], num_layers=c["LSTM_NUM_LAYERS"],
-            dropout=c["LSTM_DROPOUT"], lr=c["LSTM_LR"], max_epochs=c["LSTM_MAX_EPOCHS"],
-            patience=c["LSTM_PATIENCE"], batch_size=c["LSTM_BATCH_SIZE"],
-            val_fraction=c["LSTM_VAL_FRACTION"], winsor_limits=c["LSTM_WINSOR_LIMITS"],
-            target_floor_q=c["ML_TARGET_FLOOR_Q"], retransform=c["LSTM_RETRANSFORM"],
-            seed=c["RANDOM_SEED"], device=c["LSTM_DEVICE"], **inputs)
+            cls, **{name: c[f"{prefix}_{name.upper()}"] for name in own},
+            target_floor_q=c["ML_TARGET_FLOOR_Q"], seed=c["RANDOM_SEED"], device=c["LSTM_DEVICE"],
+            **inputs)
 
     def one_garch(family, dist, mode):
         return dict(garch_model_type=family, garch_dist=dist, mode=mode, asym_order=c["ASYM_ORDER"])
@@ -91,19 +89,20 @@ def build_models(c: Mapping, measures: Mapping) -> dict[str, Callable | None]:
     models += [(f"RealGARCH-{m}",
                 partial(make_realized_garch, measures[m], floor_q=c["REALGARCH_FLOOR_Q"]))
                for m in c["REALIZED_GARCH_SPECS"]]
-    models += [("XGB-Standalone", xgb(XGBVolatilityModel, "XGB"))]
+    models += [("XGB-Standalone", xgb(XGBVolatilityModel, "XGB_STANDALONE"))]
     models += [(f"XGB-{garch_name(f, d)}-{short[m]}",
-                xgb(XGBHybridModel, "HYBRID", **one_garch(f, d, m)))
-               for f, d, m in c["HYBRID_SPECS"]]
-    models += [("LSTM-Standalone", lstm(LSTMVolatilityModel))]
-    models += [(f"LSTM-{garch_name(f, d)}-{short[m]}", lstm(LSTMHybridModel, **one_garch(f, d, m)))
+                xgb(XGBHybridModel, "XGB_HYBRID", **one_garch(f, d, m)))
+               for f, d, m in c["XGB_HYBRID_SPECS"]]
+    models += [("LSTM-Standalone", lstm(LSTMVolatilityModel, "LSTM_STANDALONE"))]
+    models += [(f"LSTM-{garch_name(f, d)}-{short[m]}",
+                lstm(LSTMHybridModel, "LSTM_HYBRID", **one_garch(f, d, m)))
                for f, d, m in c["LSTM_HYBRID_SPECS"]]
     if c["GARCH_EW"]:
         models += [(EQUAL_WEIGHT, None)]
     if "xgb" in c["COMBINER_MODELS"]:
-        models += [("XGB-COMB", xgb(XGBHybridModel, "HYBRID", **all_garch))]
+        models += [("XGB-COMB", xgb(XGBHybridModel, "XGB_HYBRID", **all_garch))]
     if "lstm" in c["COMBINER_MODELS"]:
-        models += [("LSTM-COMB", lstm(LSTMHybridModel, **all_garch))]
+        models += [("LSTM-COMB", lstm(LSTMHybridModel, "LSTM_HYBRID", **all_garch))]
 
     out = dict(models)
     if len(out) != len(models):

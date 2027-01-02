@@ -49,7 +49,7 @@ which of them made the difference.
 | The true variance | What are the forecasts compared with? What do XGB and LSTM learn? What happens on roll days? | [The variance to forecast](#the-variance-to-forecast) |
 | Estimation over time | All past data, or only the most recent? How often are the models estimated again? | [Rolling evaluation](#rolling-evaluation) |
 | Models | Which GARCH models? Combiners, or hybrids with one GARCH model? | [Models](#models) |
-| Machine learning | How many past days do the models see? Are their hyperparameters [searched or fixed](#4-xgb-and-lstm-searched-or-fixed-hyperparameters)? | [Inputs and XGB](#machine-learning-inputs-and-xgb), [LSTM](#machine-learning-lstm) |
+| Machine learning | How many past days do the models see? Are their hyperparameters [searched or fixed](#4-xgb-and-lstm-searched-or-fixed-hyperparameters)? | [All models](#machine-learning-all-models), XGB: [alone](#machine-learning-xgb-standalone) and [hybrids](#machine-learning-xgb-comb-and-xgb-hybrids), LSTM: [alone](#machine-learning-lstm-standalone) and [hybrids](#machine-learning-lstm-comb-and-lstm-hybrids) |
 | Comparison | Which loss, which benchmark, which significance level? | [Tests and tables](#tests-and-tables) |
 | Name and place | What is the run called, and is it a try-out or one to keep? | [Name, saving and computing](#name-saving-and-computing) |
 
@@ -136,7 +136,7 @@ GARCH model in the list.
 
 ```python
 c = settings(A1, TICKER="BZ=F", RUN_LABEL="single-hybrids", COMBINER_MODELS=[],
-             HYBRID_SPECS=[("GARCH", "normal", "features"), ("EGARCH", "t", "features")])
+             XGB_HYBRID_SPECS=[("GARCH", "normal", "features"), ("EGARCH", "t", "features")])
 ```
 
 **Several scenarios at once**, here two markets with three window lengths:
@@ -156,28 +156,31 @@ ways. `..._TUNE` decides which:
 | | `..._TUNE` | What you specify |
 |---|---|---|
 | **Optuna searches** them | `"first"`: once; `"always"`: at every re-estimation | the ranges in `..._SEARCH_SPACE`, and the number of tries in `..._N_TRIALS` |
-| **You fix** them | `"never"` | the values: in `XGB_PARAMS` and `HYBRID_PARAMS`, and for LSTM in `LSTM_HIDDEN_SIZE`, `LSTM_NUM_LAYERS`, `LSTM_DROPOUT`, `LSTM_LR`, `LSTM_BATCH_SIZE` |
+| **You fix** them | `"never"` | the values: for XGB in `..._PARAMS`; for LSTM in `..._HIDDEN_SIZE`, `..._NUM_LAYERS`, `..._DROPOUT`, `..._LR`, `..._BATCH_SIZE` |
 
 A search tries its combinations on the first 80% of the training days and keeps the one that
 forecasts the last 20% best. It never sees the test period.
 
-There are three groups of settings, by the first word of their names:
+The start of a name says which models a setting is for:
 
-| Models | Settings |
-|---|---|
-| XGB-Standalone | `XGB_...` |
-| XGB-COMB and the XGB hybrids | `HYBRID_...` |
-| all LSTM models | `LSTM_...` |
+| Settings | Models | If you do not set them |
+|---|---|---|
+| `XGB_STANDALONE_...` | XGB-Standalone | as in A1 |
+| `XGB_HYBRID_...` | XGB-COMB and the XGB hybrids | the value of `XGB_STANDALONE_...` |
+| `LSTM_STANDALONE_...` | LSTM-Standalone | as in A1 |
+| `LSTM_HYBRID_...` | LSTM-COMB and the LSTM hybrids | the value of `LSTM_STANDALONE_...` |
+
+So what you set for a standalone model also holds for its combiner and hybrids. Set the
+`..._HYBRID_...` one only where they should differ.
 
 **A search in your own ranges.** A search space is the whole list of what is searched. To change
 one range and keep the others, take over A1's list first, as here:
 
 ```python
 c = settings(A1, TICKER="BZ=F", RUN_LABEL="smaller-models",
-             XGB_SEARCH_SPACE={**A1["XGB_SEARCH_SPACE"], "max_depth": (2, 4)},
-             HYBRID_SEARCH_SPACE={**A1["HYBRID_SEARCH_SPACE"], "max_depth": (2, 4)},
-             LSTM_SEARCH_SPACE={**A1["LSTM_SEARCH_SPACE"], "hidden_size": [8, 16]},
-             LSTM_N_TRIALS=40)
+             XGB_STANDALONE_SEARCH_SPACE={**A1["XGB_STANDALONE_SEARCH_SPACE"], "max_depth": (2, 4)},
+             LSTM_STANDALONE_SEARCH_SPACE={**A1["LSTM_STANDALONE_SEARCH_SPACE"], "hidden_size": [8, 16]},
+             LSTM_STANDALONE_N_TRIALS=40)
 ```
 
 XGB's ranges, and `dropout` and `lr` of LSTM, are (lowest, highest). `hidden_size`, `num_layers`
@@ -186,29 +189,38 @@ and `batch_size` are lists of the values to try.
 **Some searched, the others fixed.** What is not in the search space keeps its fixed value:
 
 ```python
-trees = {"n_estimators": (50, 300), "learning_rate": (0.01, 0.1)}
-
 c = settings(A1, TICKER="BZ=F", RUN_LABEL="fixed-architecture",
-             XGB_SEARCH_SPACE=trees, XGB_PARAMS={"max_depth": 3},
-             HYBRID_SEARCH_SPACE=trees, HYBRID_PARAMS={"max_depth": 3},
-             LSTM_SEARCH_SPACE={"lr": (0.0001, 0.01), "dropout": (0.0, 0.4)},
-             LSTM_HIDDEN_SIZE=64, LSTM_NUM_LAYERS=2)
+             XGB_STANDALONE_SEARCH_SPACE={"n_estimators": (50, 300), "learning_rate": (0.01, 0.1)},
+             XGB_STANDALONE_PARAMS={"max_depth": 3},
+             LSTM_STANDALONE_SEARCH_SPACE={"lr": (0.0001, 0.01), "dropout": (0.0, 0.4)},
+             LSTM_STANDALONE_HIDDEN_SIZE=64, LSTM_STANDALONE_NUM_LAYERS=2)
 ```
 
 **Everything fixed**, without Optuna:
 
 ```python
 c = settings(A1, TICKER="BZ=F", RUN_LABEL="no-search",
-             XGB_TUNE="never", XGB_PARAMS={"n_estimators": 300, "max_depth": 3},
-             HYBRID_TUNE="never", HYBRID_PARAMS={"n_estimators": 300, "max_depth": 3},
-             LSTM_TUNE="never", LSTM_HIDDEN_SIZE=64, LSTM_NUM_LAYERS=1, LSTM_DROPOUT=0.1,
-             LSTM_LR=0.001, LSTM_BATCH_SIZE=64)
+             XGB_STANDALONE_TUNE="never",
+             XGB_STANDALONE_PARAMS={"n_estimators": 300, "max_depth": 3},
+             LSTM_STANDALONE_TUNE="never",
+             LSTM_STANDALONE_HIDDEN_SIZE=64, LSTM_STANDALONE_NUM_LAYERS=1,
+             LSTM_STANDALONE_DROPOUT=0.1, LSTM_STANDALONE_LR=0.001, LSTM_STANDALONE_BATCH_SIZE=64)
 ```
 
-The [template](#template-with-every-setting) has a complete block for each of the three.
+**Something else for the combiners and hybrids.** LSTM-COMB also gets the GARCH forecasts as
+inputs, so here it may try larger networks than LSTM-Standalone, and more combinations:
 
-What you leave out of `XGB_PARAMS` keeps the package's value; the
-[reference](#xgb_search_space) lists them. Before a run, `describe_models(c)` shows what is
+```python
+c = settings(A1, TICKER="BZ=F", RUN_LABEL="larger-combiner",
+             LSTM_HYBRID_SEARCH_SPACE={**A1["LSTM_HYBRID_SEARCH_SPACE"], "hidden_size": [32, 64, 128]},
+             LSTM_HYBRID_N_TRIALS=40)
+```
+
+The [template](#template-with-every-setting) has a complete block for a search in the standard ranges,
+a search in your own, and no search.
+
+What you leave out of `XGB_STANDALONE_PARAMS` keeps the package's value; the
+[reference](#xgb_standalone_search_space) lists them. Before a run, `describe_models(c)` shows what is
 searched and what is fixed. After it, `run.table("hyperparameters")` shows the values every model
 was estimated with.
 
@@ -265,10 +277,13 @@ fingerprint of its price file.
   last prices may not be final yet.
 - **No gap between training and test.** Trading days between `TRAIN_END` and `TEST_START` are not
   used at all.
-- **A hyperparameter is either searched or fixed.** Setting `LSTM_HIDDEN_SIZE` while the search
-  chooses it is an error: switch the search off, or take it out of the search space.
-- **XGB-Standalone and XGB-COMB have separate settings.** If you change `XGB_TUNE`, you will
-  usually want the same for `HYBRID_TUNE`.
+- **A hyperparameter is either searched or fixed.** Setting `LSTM_STANDALONE_HIDDEN_SIZE` while
+  the search chooses it is an error: switch the search off, or take it out of the search space.
+- **Combiners and hybrids follow the standalone models.** `XGB_STANDALONE_TUNE="never"` also
+  ends the search for XGB-COMB. Add `XGB_HYBRID_TUNE="first"` to keep it.
+- **A1's notebook has older names.** `XGB_TUNE` in `A1_main.ipynb` and in saved runs of article A1
+  is `XGB_STANDALONE_TUNE` here, and `HYBRID_TUNE` is `XGB_HYBRID_TUNE`. An old name is an error
+  that says the new one.
 - **Losses are not always comparable.** Two runs can be compared directly only with the same
   market, test days, `VARIANCE_PROXY` and `ROLL_HANDLING`.
 - **Choose the main scenario before you see results.** If you pick the best of many, its
@@ -310,9 +325,12 @@ when you start from `A1` and do not name the setting.
 | [Market and period](#market-and-period) | [`TICKER`](#ticker), [`FULL_DATA_START`](#full_data_start), [`FULL_DATA_END`](#full_data_end), [`TRAIN_END`](#train_end), [`TEST_START`](#test_start), [`TEST_END`](#test_end), [`DATA_SNAPSHOT`](#data_snapshot), [`DATA_SNAPSHOT_DIR`](#data_snapshot_dir) |
 | [The variance to forecast](#the-variance-to-forecast) | [`VARIANCE_PROXY`](#variance_proxy), [`ML_TARGET_PROXY`](#ml_target_proxy), [`ROLL_HANDLING`](#roll_handling), [`PROXY_FLOOR_Q`](#proxy_floor_q), [`ML_TARGET_FLOOR_Q`](#ml_target_floor_q), [`REALGARCH_FLOOR_Q`](#realgarch_floor_q) |
 | [Rolling evaluation](#rolling-evaluation) | [`N_AHEAD`](#n_ahead), [`REFIT_EVERY`](#refit_every), [`WINDOW_TYPE`](#window_type), [`WINDOW_SIZE`](#window_size) |
-| [Models](#models) | [`MODELS`](#models), [`GARCH_SPECS`](#garch_specs), [`ASYM_ORDER`](#asym_order), [`REALIZED_GARCH_SPECS`](#realized_garch_specs), [`GARCH_EW`](#garch_ew), [`COMBINER_MODELS`](#combiner_models), [`COMBINER_GARCH_SPECS`](#combiner_garch_specs), [`HYBRID_SPECS`](#hybrid_specs), [`LSTM_HYBRID_SPECS`](#lstm_hybrid_specs) |
-| [Machine learning: inputs and XGB](#machine-learning-inputs-and-xgb) | [`ML_N_LAGS`](#ml_n_lags), [`XGB_N_LAGS`](#xgb_n_lags), [`XGB_USE_RETURNS`](#xgb_use_returns), [`XGB_TUNE`](#xgb_tune), [`XGB_N_TRIALS`](#xgb_n_trials), [`XGB_OPTUNA_JOBS`](#xgb_optuna_jobs), [`XGB_SEARCH_SPACE`](#xgb_search_space), [`XGB_PARAMS`](#xgb_params), [`HYBRID_N_LAGS`](#hybrid_n_lags), [`HYBRID_USE_RETURNS`](#hybrid_use_returns), [`HYBRID_TUNE`](#hybrid_tune), [`HYBRID_N_TRIALS`](#hybrid_n_trials), [`HYBRID_OPTUNA_JOBS`](#hybrid_optuna_jobs), [`HYBRID_SEARCH_SPACE`](#hybrid_search_space), [`HYBRID_PARAMS`](#hybrid_params) |
-| [Machine learning: LSTM](#machine-learning-lstm) | [`LSTM_LOOKBACK`](#lstm_lookback), [`LSTM_TUNE`](#lstm_tune), [`LSTM_N_TRIALS`](#lstm_n_trials), [`LSTM_SEARCH_SPACE`](#lstm_search_space), [`LSTM_HIDDEN_SIZE`](#lstm_hidden_size), [`LSTM_NUM_LAYERS`](#lstm_num_layers), [`LSTM_DROPOUT`](#lstm_dropout), [`LSTM_LR`](#lstm_lr), [`LSTM_BATCH_SIZE`](#lstm_batch_size), [`LSTM_MAX_EPOCHS`](#lstm_max_epochs), [`LSTM_PATIENCE`](#lstm_patience), [`LSTM_VAL_FRACTION`](#lstm_val_fraction), [`LSTM_WINSOR_LIMITS`](#lstm_winsor_limits), [`LSTM_RETRANSFORM`](#lstm_retransform), [`LSTM_DEVICE`](#lstm_device) |
+| [Models](#models) | [`MODELS`](#models), [`GARCH_SPECS`](#garch_specs), [`ASYM_ORDER`](#asym_order), [`REALIZED_GARCH_SPECS`](#realized_garch_specs), [`GARCH_EW`](#garch_ew), [`COMBINER_MODELS`](#combiner_models), [`COMBINER_GARCH_SPECS`](#combiner_garch_specs), [`XGB_HYBRID_SPECS`](#xgb_hybrid_specs), [`LSTM_HYBRID_SPECS`](#lstm_hybrid_specs) |
+| [Machine learning: all models](#machine-learning-all-models) | [`ML_N_LAGS`](#ml_n_lags), [`LSTM_DEVICE`](#lstm_device) |
+| [Machine learning: XGB-Standalone](#machine-learning-xgb-standalone) | [`XGB_STANDALONE_N_LAGS`](#xgb_standalone_n_lags), [`XGB_STANDALONE_USE_RETURNS`](#xgb_standalone_use_returns), [`XGB_STANDALONE_TUNE`](#xgb_standalone_tune), [`XGB_STANDALONE_N_TRIALS`](#xgb_standalone_n_trials), [`XGB_STANDALONE_OPTUNA_JOBS`](#xgb_standalone_optuna_jobs), [`XGB_STANDALONE_SEARCH_SPACE`](#xgb_standalone_search_space), [`XGB_STANDALONE_PARAMS`](#xgb_standalone_params) |
+| [Machine learning: XGB-COMB and XGB hybrids](#machine-learning-xgb-comb-and-xgb-hybrids) | [`XGB_HYBRID_N_LAGS`](#xgb_hybrid_n_lags), [`XGB_HYBRID_USE_RETURNS`](#xgb_hybrid_use_returns), [`XGB_HYBRID_TUNE`](#xgb_hybrid_tune), [`XGB_HYBRID_N_TRIALS`](#xgb_hybrid_n_trials), [`XGB_HYBRID_OPTUNA_JOBS`](#xgb_hybrid_optuna_jobs), [`XGB_HYBRID_SEARCH_SPACE`](#xgb_hybrid_search_space), [`XGB_HYBRID_PARAMS`](#xgb_hybrid_params) |
+| [Machine learning: LSTM-Standalone](#machine-learning-lstm-standalone) | [`LSTM_STANDALONE_LOOKBACK`](#lstm_standalone_lookback), [`LSTM_STANDALONE_TUNE`](#lstm_standalone_tune), [`LSTM_STANDALONE_N_TRIALS`](#lstm_standalone_n_trials), [`LSTM_STANDALONE_SEARCH_SPACE`](#lstm_standalone_search_space), [`LSTM_STANDALONE_HIDDEN_SIZE`](#lstm_standalone_hidden_size), [`LSTM_STANDALONE_NUM_LAYERS`](#lstm_standalone_num_layers), [`LSTM_STANDALONE_DROPOUT`](#lstm_standalone_dropout), [`LSTM_STANDALONE_LR`](#lstm_standalone_lr), [`LSTM_STANDALONE_BATCH_SIZE`](#lstm_standalone_batch_size), [`LSTM_STANDALONE_MAX_EPOCHS`](#lstm_standalone_max_epochs), [`LSTM_STANDALONE_PATIENCE`](#lstm_standalone_patience), [`LSTM_STANDALONE_VAL_FRACTION`](#lstm_standalone_val_fraction), [`LSTM_STANDALONE_WINSOR_LIMITS`](#lstm_standalone_winsor_limits), [`LSTM_STANDALONE_RETRANSFORM`](#lstm_standalone_retransform) |
+| [Machine learning: LSTM-COMB and LSTM hybrids](#machine-learning-lstm-comb-and-lstm-hybrids) | [`LSTM_HYBRID_LOOKBACK`](#lstm_hybrid_lookback), [`LSTM_HYBRID_TUNE`](#lstm_hybrid_tune), [`LSTM_HYBRID_N_TRIALS`](#lstm_hybrid_n_trials), [`LSTM_HYBRID_SEARCH_SPACE`](#lstm_hybrid_search_space), [`LSTM_HYBRID_HIDDEN_SIZE`](#lstm_hybrid_hidden_size), [`LSTM_HYBRID_NUM_LAYERS`](#lstm_hybrid_num_layers), [`LSTM_HYBRID_DROPOUT`](#lstm_hybrid_dropout), [`LSTM_HYBRID_LR`](#lstm_hybrid_lr), [`LSTM_HYBRID_BATCH_SIZE`](#lstm_hybrid_batch_size), [`LSTM_HYBRID_MAX_EPOCHS`](#lstm_hybrid_max_epochs), [`LSTM_HYBRID_PATIENCE`](#lstm_hybrid_patience), [`LSTM_HYBRID_VAL_FRACTION`](#lstm_hybrid_val_fraction), [`LSTM_HYBRID_WINSOR_LIMITS`](#lstm_hybrid_winsor_limits), [`LSTM_HYBRID_RETRANSFORM`](#lstm_hybrid_retransform) |
 | [Tests and tables](#tests-and-tables) | [`TEST_LOSS`](#test_loss), [`REPORT_METRICS`](#report_metrics), [`DM_BENCHMARK`](#dm_benchmark), [`DM_ALPHA`](#dm_alpha), [`MCS_ALPHA`](#mcs_alpha), [`MCS_BLOCK_SIZE`](#mcs_block_size), [`N_BOOT`](#n_boot), [`RANDOM_SEED`](#random_seed) |
 | [Name, saving and computing](#name-saving-and-computing) | [`RUN_LABEL`](#run_label), [`RUN_PURPOSE`](#run_purpose), [`EXPORT_ROOT`](#export_root), [`PARALLEL_JOBS`](#parallel_jobs) |
 
@@ -344,6 +362,7 @@ when you start from `A1` and do not name the setting.
 **The day after the last day of the price data.** This day itself is not included: for prices up to 31 December 2026 write `"2027-01-01"`. Each pair of start and end dates has its own price file, so new dates never change the data of earlier runs.
 
 - If you leave it out: `"2026-06-30"`
+- Also changes, unless set themselves: [`TEST_END`](#test_end)
 - Value: a date written as `"2026-06-30"`
 - See also: [`TEST_END`](#test_end), [`DATA_SNAPSHOT`](#data_snapshot)
 
@@ -436,6 +455,7 @@ when you start from `A1` and do not name the setting.
 **The floor for very small proxy values.** Values below this quantile are raised to it; 0.01 is the lowest 1% of the positive training values. Days with almost no variance would otherwise dominate models that learn its logarithm.
 
 - If you leave it out: `0.01`
+- Also changes, unless set themselves: [`ML_TARGET_FLOOR_Q`](#ml_target_floor_q), [`REALGARCH_FLOOR_Q`](#realgarch_floor_q)
 - Value: a number between 0 and 1
 - `None`: No floor.
 - See also: [`ML_TARGET_FLOOR_Q`](#ml_target_floor_q), [`REALGARCH_FLOOR_Q`](#realgarch_floor_q)
@@ -511,6 +531,7 @@ when you start from `A1` and do not name the setting.
 **The GARCH models, each as (family, errors).** GARCH-EW, XGB-COMB and LSTM-COMB use the same list, unless `COMBINER_GARCH_SPECS` is set. An empty list, [], runs none.
 
 - If you leave it out: `[("GARCH", "normal"), ("GARCH", "t"), ("GJR-GARCH", "normal"), ("GJR-GARCH", "t"), ("EGARCH", "normal"), ("EGARCH", "t"), ("APARCH", "normal"), ("APARCH", "t"), ("FIGARCH", "normal"), ("FIGARCH", "t")]`
+- Also changes, unless set themselves: [`COMBINER_GARCH_SPECS`](#combiner_garch_specs)
 - Example: `[("GARCH", "normal")]`
 - See also: [`COMBINER_GARCH_SPECS`](#combiner_garch_specs), [`ASYM_ORDER`](#asym_order)
 
@@ -565,7 +586,7 @@ when you start from `A1` and do not name the setting.
 **The combiners: one XGB or LSTM that gets the forecasts of all GARCH models.** XGB-COMB uses the HYBRID_ settings, LSTM-COMB the LSTM_ settings. An empty list runs none.
 
 - If you leave it out: `["xgb", "lstm"]`
-- See also: [`COMBINER_GARCH_SPECS`](#combiner_garch_specs), [`HYBRID_SPECS`](#hybrid_specs)
+- See also: [`COMBINER_GARCH_SPECS`](#combiner_garch_specs), [`XGB_HYBRID_SPECS`](#xgb_hybrid_specs)
 
 | A list of these | Meaning |
 |---|---|
@@ -582,13 +603,14 @@ when you start from `A1` and do not name the setting.
 - Family: the same as for [`GARCH_SPECS`](#garch_specs)
 - Errors: the same as for [`GARCH_SPECS`](#garch_specs)
 
-### HYBRID_SPECS
+### XGB_HYBRID_SPECS
 
 **Hybrids of XGB and one GARCH model, each as (family, errors, mode).** Unlike the combiners, each one uses a single GARCH model. An empty list runs none.
 
 - If you leave it out: `[]`
+- Also changes, unless set themselves: [`LSTM_HYBRID_SPECS`](#lstm_hybrid_specs)
 - Example: `[("GARCH", "normal", "features")]`
-- See also: [`LSTM_HYBRID_SPECS`](#lstm_hybrid_specs), [`COMBINER_MODELS`](#combiner_models), [`HYBRID_TUNE`](#hybrid_tune)
+- See also: [`LSTM_HYBRID_SPECS`](#lstm_hybrid_specs), [`COMBINER_MODELS`](#combiner_models), [`XGB_HYBRID_TUNE`](#xgb_hybrid_tune)
 - Family: the same as for [`GARCH_SPECS`](#garch_specs)
 - Errors: the same as for [`GARCH_SPECS`](#garch_specs)
 
@@ -599,11 +621,11 @@ when you start from `A1` and do not name the setting.
 
 ### LSTM_HYBRID_SPECS
 
-**Hybrids of LSTM and one GARCH model, each as (family, errors, mode).** With only `HYBRID_SPECS` set, every XGB hybrid also gets its LSTM version. Write `LSTM_HYBRID_SPECS=[]` to have the XGB ones alone.
+**Hybrids of LSTM and one GARCH model, each as (family, errors, mode).** With only `XGB_HYBRID_SPECS` set, every XGB hybrid also gets its LSTM version. Write `LSTM_HYBRID_SPECS=[]` to have the XGB ones alone.
 
-- If you leave it out: the value of [`HYBRID_SPECS`](#hybrid_specs)
+- If you leave it out: the value of [`XGB_HYBRID_SPECS`](#xgb_hybrid_specs)
 - Example: `[("GARCH", "normal", "features")]`
-- See also: [`HYBRID_SPECS`](#hybrid_specs)
+- See also: [`XGB_HYBRID_SPECS`](#xgb_hybrid_specs)
 - Family: the same as for [`GARCH_SPECS`](#garch_specs)
 - Errors: the same as for [`GARCH_SPECS`](#garch_specs)
 
@@ -612,40 +634,58 @@ when you start from `A1` and do not name the setting.
 | `"features"` | XGB or LSTM forecasts the variance, with the GARCH forecast as one more input. |
 | `"residual"` | XGB or LSTM forecasts the error of the GARCH model, which is added to its forecast. |
 
-## Machine learning: inputs and XGB
+## Machine learning: all models
 
 ### ML_N_LAGS
 
 **How many past days XGB, LSTM, the hybrids and the combiners see.** For each of these days they get the return and the squared return. It is never tuned, so that XGB and LSTM are compared on the same information.
 
 - If you leave it out: `10`
+- Also changes, unless set themselves: [`XGB_STANDALONE_N_LAGS`](#xgb_standalone_n_lags), [`XGB_HYBRID_N_LAGS`](#xgb_hybrid_n_lags), [`LSTM_STANDALONE_LOOKBACK`](#lstm_standalone_lookback), [`LSTM_HYBRID_LOOKBACK`](#lstm_hybrid_lookback)
 - Value: a whole number from 1
-- See also: [`XGB_N_LAGS`](#xgb_n_lags), [`HYBRID_N_LAGS`](#hybrid_n_lags), [`LSTM_LOOKBACK`](#lstm_lookback)
 
-### XGB_N_LAGS
+### LSTM_DEVICE
 
-**How many past days XGB-Standalone sees.** Set it only to give this model other information than the rest.
+**Where the networks of all LSTM models are computed.** The device changes the numbers slightly, so use one for all runs you compare.
+
+- If you leave it out: `"cpu"`
+- `None`: A graphics unit if there is one, otherwise the processor: another computer can give other numbers.
+
+| Options | Meaning |
+|---|---|
+| `"cpu"` | The processor. A repeated run gives identical numbers. |
+| `"mps"` | The graphics unit of a Mac. Identical repetition is not guaranteed. |
+| `"cuda"` | An NVIDIA graphics card. Identical repetition is not guaranteed. |
+
+## Machine learning: XGB-Standalone
+
+### XGB_STANDALONE_N_LAGS
+
+**The number of past days that go into XGB-Standalone.** Set it only to give these models other information than the rest.
 
 - If you leave it out: the value of [`ML_N_LAGS`](#ml_n_lags)
+- Also changes, unless set themselves: [`XGB_HYBRID_N_LAGS`](#xgb_hybrid_n_lags)
 - Value: a whole number from 1
 
-### XGB_USE_RETURNS
+### XGB_STANDALONE_USE_RETURNS
 
-**Whether XGB-Standalone sees the returns next to the squared returns.** Without them it cannot tell a gain from a loss.
+**Whether the returns go into XGB-Standalone next to the squared returns.** Without them the model cannot tell a gain from a loss.
 
 - If you leave it out: `True`
+- Also changes, unless set themselves: [`XGB_HYBRID_USE_RETURNS`](#xgb_hybrid_use_returns)
 
 | Options | Meaning |
 |---|---|
 | `True` | Yes. |
 | `False` | No. |
 
-### XGB_TUNE
+### XGB_STANDALONE_TUNE
 
-**When the hyperparameters of XGB-Standalone are searched.** Use the same cadence for XGB, the hybrids and LSTM; otherwise the comparison favours the one that is tuned more.
+**When the hyperparameters of XGB-Standalone are searched.** Use the same for XGB and LSTM; otherwise the comparison favours the one that is tuned more.
 
 - If you leave it out: `"first"`
-- See also: [`XGB_SEARCH_SPACE`](#xgb_search_space), [`XGB_N_TRIALS`](#xgb_n_trials), [`XGB_PARAMS`](#xgb_params), [`HYBRID_TUNE`](#hybrid_tune), [`LSTM_TUNE`](#lstm_tune)
+- Also changes, unless set themselves: [`XGB_HYBRID_TUNE`](#xgb_hybrid_tune)
+- See also: [`XGB_STANDALONE_SEARCH_SPACE`](#xgb_standalone_search_space), [`XGB_STANDALONE_N_TRIALS`](#xgb_standalone_n_trials), [`XGB_STANDALONE_PARAMS`](#xgb_standalone_params), [`LSTM_STANDALONE_TUNE`](#lstm_standalone_tune)
 
 | Options | Meaning |
 |---|---|
@@ -653,31 +693,34 @@ when you start from `A1` and do not name the setting.
 | `"first"` | One search at the first estimation; its result is kept for the whole test period. |
 | `"always"` | A new search at every re-estimation. Very slow, hours for an LSTM. |
 
-### XGB_N_TRIALS
+### XGB_STANDALONE_N_TRIALS
 
-**How many combinations a search for XGB-Standalone tries.** Not used with `XGB_TUNE="never"`.
+**How many combinations a search for XGB-Standalone tries.** Not used with `XGB_STANDALONE_TUNE="never"`.
 
 - If you leave it out: `50`
+- Also changes, unless set themselves: [`XGB_HYBRID_N_TRIALS`](#xgb_hybrid_n_trials)
 - Value: a whole number from 1
-- See also: [`XGB_SEARCH_SPACE`](#xgb_search_space)
+- See also: [`XGB_STANDALONE_SEARCH_SPACE`](#xgb_standalone_search_space)
 
-### XGB_OPTUNA_JOBS
+### XGB_STANDALONE_OPTUNA_JOBS
 
 **How many combinations of a search for XGB-Standalone are tried at the same time.** The models already run side by side, see `PARALLEL_JOBS`.
 
 - If you leave it out: `1`
+- Also changes, unless set themselves: [`XGB_HYBRID_OPTUNA_JOBS`](#xgb_hybrid_optuna_jobs)
 
 | Options | Meaning |
 |---|---|
 | `1` | One after another. With more, the order in which they finish would change the result from run to run. |
 
-### XGB_SEARCH_SPACE
+### XGB_STANDALONE_SEARCH_SPACE
 
-**Which hyperparameters of XGB-Standalone are searched, and between which values.** This is the whole list: a hyperparameter that is not in it is not searched and keeps its value from `XGB_PARAMS`. To change one range and keep the rest, write `{**A1["XGB_SEARCH_SPACE"], "max_depth": (2, 4)}`. Not used with `XGB_TUNE="never"`.
+**Which hyperparameters of XGB-Standalone are searched, and between which values.** This is the whole list: a hyperparameter that is not in it is not searched and keeps its value from `XGB_STANDALONE_PARAMS`. To change one range and keep the rest, write `{**A1["XGB_STANDALONE_SEARCH_SPACE"], "max_depth": (2, 4)}`. Not used with `XGB_STANDALONE_TUNE="never"`.
 
 - If you leave it out: `{"n_estimators": (50, 500), "max_depth": (2, 7), "learning_rate": (0.01, 0.3), "subsample": (0.5, 1.0), "colsample_bytree": (0.5, 1.0), "min_child_weight": (1, 20), "reg_alpha": (0.0001, 10.0), "reg_lambda": (0.0001, 10.0)}`
+- Also changes, unless set themselves: [`XGB_HYBRID_SEARCH_SPACE`](#xgb_hybrid_search_space)
 - Value: a dict with the lowest and the highest value to try, e.g. `{"max_depth": (2, 4)}`
-- See also: [`XGB_TUNE`](#xgb_tune), [`XGB_PARAMS`](#xgb_params), [`HYBRID_SEARCH_SPACE`](#hybrid_search_space)
+- See also: [`XGB_STANDALONE_TUNE`](#xgb_standalone_tune), [`XGB_STANDALONE_PARAMS`](#xgb_standalone_params)
 
 | Hyperparameter | Meaning |
 |---|---|
@@ -690,219 +733,351 @@ when you start from `A1` and do not name the setting.
 | `reg_alpha` | L1 penalty: sets small corrections to zero. Possible: a number from 0. If you set nothing: 0.0001 to 10.0 in a search, 0.1 without. |
 | `reg_lambda` | L2 penalty: makes all corrections smaller. Possible: a number from 0. If you set nothing: 0.0001 to 10.0 in a search, 1.0 without. |
 
-### XGB_PARAMS
+### XGB_STANDALONE_PARAMS
 
 **The values of hyperparameters of XGB-Standalone that are not searched.** What you leave out keeps the package's value, see the table. Any other parameter of XGBoost's XGBRegressor is possible too.
 
 - If you leave it out: `None`
+- Also changes, unless set themselves: [`XGB_HYBRID_PARAMS`](#xgb_hybrid_params)
 - Value: a dict with the values to use, e.g. `{"max_depth": 3, "n_estimators": 300}`
 - `None`: The package's values for all of them.
-- See also: [`XGB_TUNE`](#xgb_tune), [`XGB_SEARCH_SPACE`](#xgb_search_space), [`HYBRID_PARAMS`](#hybrid_params)
-- Hyperparameter: the same as for [`XGB_SEARCH_SPACE`](#xgb_search_space)
+- See also: [`XGB_STANDALONE_TUNE`](#xgb_standalone_tune), [`XGB_STANDALONE_SEARCH_SPACE`](#xgb_standalone_search_space)
+- Hyperparameter: the same as for [`XGB_STANDALONE_SEARCH_SPACE`](#xgb_standalone_search_space)
 
-### HYBRID_N_LAGS
+## Machine learning: XGB-COMB and XGB hybrids
 
-**How many past days XGB-COMB and the XGB hybrids see.** Set it only to give these models other information than the rest.
+### XGB_HYBRID_N_LAGS
 
-- If you leave it out: the value of [`ML_N_LAGS`](#ml_n_lags)
+**The number of past days that go into XGB-COMB and the XGB hybrids.** Works as `XGB_STANDALONE_N_LAGS`.
+
+- If you leave it out: the value of [`XGB_STANDALONE_N_LAGS`](#xgb_standalone_n_lags)
 - Value: a whole number from 1
 
-### HYBRID_USE_RETURNS
+### XGB_HYBRID_USE_RETURNS
 
-**Whether XGB-COMB and the XGB hybrids see the returns next to the squared returns.**
+**Whether the returns go into XGB-COMB and the XGB hybrids next to the squared returns.** Works as `XGB_STANDALONE_USE_RETURNS`.
 
-- If you leave it out: `True`
+- If you leave it out: the value of [`XGB_STANDALONE_USE_RETURNS`](#xgb_standalone_use_returns)
 
 | Options | Meaning |
 |---|---|
 | `True` | Yes. |
 | `False` | No. |
 
-### HYBRID_TUNE
+### XGB_HYBRID_TUNE
 
-**When the hyperparameters of XGB-COMB and the XGB hybrids are searched.**
+**When the hyperparameters of XGB-COMB and the XGB hybrids are searched.** Works as `XGB_STANDALONE_TUNE`.
 
-- If you leave it out: `"first"`
-- See also: [`HYBRID_SEARCH_SPACE`](#hybrid_search_space), [`HYBRID_N_TRIALS`](#hybrid_n_trials), [`HYBRID_PARAMS`](#hybrid_params), [`XGB_TUNE`](#xgb_tune), [`LSTM_TUNE`](#lstm_tune)
-- Options: the same as for [`XGB_TUNE`](#xgb_tune)
+- If you leave it out: the value of [`XGB_STANDALONE_TUNE`](#xgb_standalone_tune)
+- See also: [`XGB_HYBRID_SEARCH_SPACE`](#xgb_hybrid_search_space), [`XGB_HYBRID_N_TRIALS`](#xgb_hybrid_n_trials), [`XGB_HYBRID_PARAMS`](#xgb_hybrid_params), [`LSTM_HYBRID_TUNE`](#lstm_hybrid_tune)
+- Options: the same as for [`XGB_STANDALONE_TUNE`](#xgb_standalone_tune)
 
-### HYBRID_N_TRIALS
+### XGB_HYBRID_N_TRIALS
 
-**How many combinations a search for XGB-COMB and each XGB hybrid tries.** Not used with `HYBRID_TUNE="never"`.
+**How many combinations a search for XGB-COMB and the XGB hybrids tries.** Works as `XGB_STANDALONE_N_TRIALS`.
 
-- If you leave it out: `50`
+- If you leave it out: the value of [`XGB_STANDALONE_N_TRIALS`](#xgb_standalone_n_trials)
 - Value: a whole number from 1
-- See also: [`HYBRID_SEARCH_SPACE`](#hybrid_search_space)
+- See also: [`XGB_HYBRID_SEARCH_SPACE`](#xgb_hybrid_search_space)
 
-### HYBRID_OPTUNA_JOBS
+### XGB_HYBRID_OPTUNA_JOBS
 
-**How many combinations of such a search are tried at the same time.**
+**How many combinations of a search for XGB-COMB and the XGB hybrids are tried at the same time.** Works as `XGB_STANDALONE_OPTUNA_JOBS`.
 
-- If you leave it out: `1`
+- If you leave it out: the value of [`XGB_STANDALONE_OPTUNA_JOBS`](#xgb_standalone_optuna_jobs)
 
 | Options | Meaning |
 |---|---|
 | `1` | One after another. With more, the order in which they finish would change the result from run to run. |
 
-### HYBRID_SEARCH_SPACE
+### XGB_HYBRID_SEARCH_SPACE
 
-**Which hyperparameters of XGB-COMB and the XGB hybrids are searched, and between which values.** Works as `XGB_SEARCH_SPACE`, with `HYBRID_PARAMS` for the rest.
+**Which hyperparameters of XGB-COMB and the XGB hybrids are searched, and between which values.** Works as `XGB_STANDALONE_SEARCH_SPACE`.
 
-- If you leave it out: `{"n_estimators": (50, 500), "max_depth": (2, 7), "learning_rate": (0.01, 0.3), "subsample": (0.5, 1.0), "colsample_bytree": (0.5, 1.0), "min_child_weight": (1, 20), "reg_alpha": (0.0001, 10.0), "reg_lambda": (0.0001, 10.0)}`
+- If you leave it out: the value of [`XGB_STANDALONE_SEARCH_SPACE`](#xgb_standalone_search_space)
 - Value: a dict with the lowest and the highest value to try, e.g. `{"max_depth": (2, 4)}`
-- See also: [`HYBRID_TUNE`](#hybrid_tune), [`HYBRID_PARAMS`](#hybrid_params), [`XGB_SEARCH_SPACE`](#xgb_search_space)
-- Hyperparameter: the same as for [`XGB_SEARCH_SPACE`](#xgb_search_space)
+- See also: [`XGB_HYBRID_TUNE`](#xgb_hybrid_tune), [`XGB_HYBRID_PARAMS`](#xgb_hybrid_params)
+- Hyperparameter: the same as for [`XGB_STANDALONE_SEARCH_SPACE`](#xgb_standalone_search_space)
 
-### HYBRID_PARAMS
+### XGB_HYBRID_PARAMS
 
-**The values of hyperparameters of XGB-COMB and the XGB hybrids that are not searched.** Works as `XGB_PARAMS`.
+**The values of hyperparameters of XGB-COMB and the XGB hybrids that are not searched.** Works as `XGB_STANDALONE_PARAMS`.
 
-- If you leave it out: `None`
+- If you leave it out: the value of [`XGB_STANDALONE_PARAMS`](#xgb_standalone_params)
 - Value: a dict with the values to use, e.g. `{"max_depth": 3, "n_estimators": 300}`
 - `None`: The package's values for all of them.
-- See also: [`HYBRID_TUNE`](#hybrid_tune), [`HYBRID_SEARCH_SPACE`](#hybrid_search_space), [`XGB_PARAMS`](#xgb_params)
-- Hyperparameter: the same as for [`XGB_SEARCH_SPACE`](#xgb_search_space)
+- See also: [`XGB_HYBRID_TUNE`](#xgb_hybrid_tune), [`XGB_HYBRID_SEARCH_SPACE`](#xgb_hybrid_search_space)
+- Hyperparameter: the same as for [`XGB_STANDALONE_SEARCH_SPACE`](#xgb_standalone_search_space)
 
-## Machine learning: LSTM
+## Machine learning: LSTM-Standalone
 
-### LSTM_LOOKBACK
+### LSTM_STANDALONE_LOOKBACK
 
-**How many past days the LSTM models see.** Set it only to give LSTM other information than XGB.
+**The number of past days that go into LSTM-Standalone.** Set it only to give these models other information than the rest.
 
 - If you leave it out: the value of [`ML_N_LAGS`](#ml_n_lags)
+- Also changes, unless set themselves: [`LSTM_HYBRID_LOOKBACK`](#lstm_hybrid_lookback)
 - Value: a whole number from 1
 
-### LSTM_TUNE
+### LSTM_STANDALONE_TUNE
 
-**When the hyperparameters of the LSTM models are searched.** Without a search, the network is the one you describe with `LSTM_HIDDEN_SIZE`, `LSTM_NUM_LAYERS`, `LSTM_DROPOUT`, `LSTM_LR` and `LSTM_BATCH_SIZE`.
+**When the hyperparameters of LSTM-Standalone are searched.** Use the same for XGB and LSTM; otherwise the comparison favours the one that is tuned more.
 
 - If you leave it out: `"first"`
-- See also: [`LSTM_SEARCH_SPACE`](#lstm_search_space), [`LSTM_N_TRIALS`](#lstm_n_trials), [`XGB_TUNE`](#xgb_tune), [`HYBRID_TUNE`](#hybrid_tune)
-- Options: the same as for [`XGB_TUNE`](#xgb_tune)
+- Also changes, unless set themselves: [`LSTM_HYBRID_TUNE`](#lstm_hybrid_tune)
+- See also: [`LSTM_STANDALONE_SEARCH_SPACE`](#lstm_standalone_search_space), [`LSTM_STANDALONE_N_TRIALS`](#lstm_standalone_n_trials), [`LSTM_STANDALONE_HIDDEN_SIZE`](#lstm_standalone_hidden_size), [`LSTM_STANDALONE_NUM_LAYERS`](#lstm_standalone_num_layers), [`LSTM_STANDALONE_DROPOUT`](#lstm_standalone_dropout), [`LSTM_STANDALONE_LR`](#lstm_standalone_lr), [`LSTM_STANDALONE_BATCH_SIZE`](#lstm_standalone_batch_size), [`XGB_STANDALONE_TUNE`](#xgb_standalone_tune)
+- Options: the same as for [`XGB_STANDALONE_TUNE`](#xgb_standalone_tune)
 
-### LSTM_N_TRIALS
+### LSTM_STANDALONE_N_TRIALS
 
-**How many combinations a search for an LSTM model tries.** Every trial trains a whole network. Not used with `LSTM_TUNE="never"`.
+**How many combinations a search for LSTM-Standalone tries.** Every trial trains a whole network. Not used with `LSTM_STANDALONE_TUNE="never"`.
 
 - If you leave it out: `20`
+- Also changes, unless set themselves: [`LSTM_HYBRID_N_TRIALS`](#lstm_hybrid_n_trials)
 - Value: a whole number from 1
-- See also: [`LSTM_SEARCH_SPACE`](#lstm_search_space)
+- See also: [`LSTM_STANDALONE_SEARCH_SPACE`](#lstm_standalone_search_space)
 
-### LSTM_SEARCH_SPACE
+### LSTM_STANDALONE_SEARCH_SPACE
 
-**Which hyperparameters of the LSTM models are searched, and which values are tried.** This is the whole list: a hyperparameter that is not in it is not searched and keeps the value of its own setting. To change one entry and keep the rest, write `{**A1["LSTM_SEARCH_SPACE"], "hidden_size": [8, 16]}`. Not used with `LSTM_TUNE="never"`.
+**Which hyperparameters of LSTM-Standalone are searched, and which values are tried.** This is the whole list: a hyperparameter that is not in it is not searched and keeps the value of its own setting. To change one entry and keep the rest, write `{**A1["LSTM_STANDALONE_SEARCH_SPACE"], "hidden_size": [8, 16]}`. Not used with `LSTM_STANDALONE_TUNE="never"`.
 
 - If you leave it out: `{"hidden_size": [16, 32, 64], "num_layers": [1, 2], "dropout": (0.0, 0.4), "lr": (0.0001, 0.01), "batch_size": [32, 64, 128]}`
+- Also changes, unless set themselves: [`LSTM_HYBRID_SEARCH_SPACE`](#lstm_hybrid_search_space)
 - Value: a dict with the values to try, e.g. `{"hidden_size": [16, 32], "lr": (0.001, 0.01)}`
-- See also: [`LSTM_TUNE`](#lstm_tune), [`LSTM_HIDDEN_SIZE`](#lstm_hidden_size), [`LSTM_NUM_LAYERS`](#lstm_num_layers), [`LSTM_DROPOUT`](#lstm_dropout), [`LSTM_LR`](#lstm_lr), [`LSTM_BATCH_SIZE`](#lstm_batch_size)
+- See also: [`LSTM_STANDALONE_TUNE`](#lstm_standalone_tune), [`LSTM_STANDALONE_HIDDEN_SIZE`](#lstm_standalone_hidden_size), [`LSTM_STANDALONE_NUM_LAYERS`](#lstm_standalone_num_layers), [`LSTM_STANDALONE_DROPOUT`](#lstm_standalone_dropout), [`LSTM_STANDALONE_LR`](#lstm_standalone_lr), [`LSTM_STANDALONE_BATCH_SIZE`](#lstm_standalone_batch_size)
 
 | Hyperparameter | Meaning |
 |---|---|
-| `hidden_size` | A list of the values to try, each one a whole number from 1. Without a search: `LSTM_HIDDEN_SIZE`. |
-| `num_layers` | A list of the values to try, each one a whole number from 1. Without a search: `LSTM_NUM_LAYERS`. |
-| `dropout` | The lowest and the highest value, each one a number from 0 to below 1. Without a search: `LSTM_DROPOUT`. |
-| `lr` | The lowest and the highest value, each one a number above 0. Without a search: `LSTM_LR`. |
-| `batch_size` | A list of the values to try, each one a whole number from 1. Without a search: `LSTM_BATCH_SIZE`. |
+| `hidden_size` | A list of the values to try, each one a whole number from 1. Without a search: `LSTM_STANDALONE_HIDDEN_SIZE`. |
+| `num_layers` | A list of the values to try, each one a whole number from 1. Without a search: `LSTM_STANDALONE_NUM_LAYERS`. |
+| `dropout` | The lowest and the highest value, each one a number from 0 to below 1. Without a search: `LSTM_STANDALONE_DROPOUT`. |
+| `lr` | The lowest and the highest value, each one a number above 0. Without a search: `LSTM_STANDALONE_LR`. |
+| `batch_size` | A list of the values to try, each one a whole number from 1. Without a search: `LSTM_STANDALONE_BATCH_SIZE`. |
 
-### LSTM_HIDDEN_SIZE
+### LSTM_STANDALONE_HIDDEN_SIZE
 
 **The size of the network: units per layer.**
 
 - If you leave it out: `32`
+- Also changes, unless set themselves: [`LSTM_HYBRID_HIDDEN_SIZE`](#lstm_hybrid_hidden_size)
 - Value: a whole number from 1
-- Used when [`LSTM_TUNE`](#lstm_tune) is `"never"`, or when [`LSTM_SEARCH_SPACE`](#lstm_search_space) leaves out `hidden_size`
-- See also: [`LSTM_TUNE`](#lstm_tune), [`LSTM_SEARCH_SPACE`](#lstm_search_space)
+- Used when [`LSTM_STANDALONE_TUNE`](#lstm_standalone_tune) is `"never"`, or when [`LSTM_STANDALONE_SEARCH_SPACE`](#lstm_standalone_search_space) leaves out `hidden_size`
+- See also: [`LSTM_STANDALONE_TUNE`](#lstm_standalone_tune), [`LSTM_STANDALONE_SEARCH_SPACE`](#lstm_standalone_search_space)
 
-### LSTM_NUM_LAYERS
+### LSTM_STANDALONE_NUM_LAYERS
 
 **The number of LSTM layers.**
 
 - If you leave it out: `1`
+- Also changes, unless set themselves: [`LSTM_HYBRID_NUM_LAYERS`](#lstm_hybrid_num_layers)
 - Value: a whole number from 1
-- Used when [`LSTM_TUNE`](#lstm_tune) is `"never"`, or when [`LSTM_SEARCH_SPACE`](#lstm_search_space) leaves out `num_layers`
-- See also: [`LSTM_TUNE`](#lstm_tune), [`LSTM_SEARCH_SPACE`](#lstm_search_space)
+- Used when [`LSTM_STANDALONE_TUNE`](#lstm_standalone_tune) is `"never"`, or when [`LSTM_STANDALONE_SEARCH_SPACE`](#lstm_standalone_search_space) leaves out `num_layers`
+- See also: [`LSTM_STANDALONE_TUNE`](#lstm_standalone_tune), [`LSTM_STANDALONE_SEARCH_SPACE`](#lstm_standalone_search_space)
 
-### LSTM_DROPOUT
+### LSTM_STANDALONE_DROPOUT
 
 **The share of units switched off at random in training, against overfitting.**
 
 - If you leave it out: `0.2`
+- Also changes, unless set themselves: [`LSTM_HYBRID_DROPOUT`](#lstm_hybrid_dropout)
 - Value: a number from 0 to below 1
-- Used when [`LSTM_TUNE`](#lstm_tune) is `"never"`, or when [`LSTM_SEARCH_SPACE`](#lstm_search_space) leaves out `dropout`
-- See also: [`LSTM_TUNE`](#lstm_tune), [`LSTM_SEARCH_SPACE`](#lstm_search_space)
+- Used when [`LSTM_STANDALONE_TUNE`](#lstm_standalone_tune) is `"never"`, or when [`LSTM_STANDALONE_SEARCH_SPACE`](#lstm_standalone_search_space) leaves out `dropout`
+- See also: [`LSTM_STANDALONE_TUNE`](#lstm_standalone_tune), [`LSTM_STANDALONE_SEARCH_SPACE`](#lstm_standalone_search_space)
 
-### LSTM_LR
+### LSTM_STANDALONE_LR
 
 **The learning rate: how large the steps of the training are.**
 
 - If you leave it out: `0.001`
+- Also changes, unless set themselves: [`LSTM_HYBRID_LR`](#lstm_hybrid_lr)
 - Value: a number above 0
-- Used when [`LSTM_TUNE`](#lstm_tune) is `"never"`, or when [`LSTM_SEARCH_SPACE`](#lstm_search_space) leaves out `lr`
-- See also: [`LSTM_TUNE`](#lstm_tune), [`LSTM_SEARCH_SPACE`](#lstm_search_space)
+- Used when [`LSTM_STANDALONE_TUNE`](#lstm_standalone_tune) is `"never"`, or when [`LSTM_STANDALONE_SEARCH_SPACE`](#lstm_standalone_search_space) leaves out `lr`
+- See also: [`LSTM_STANDALONE_TUNE`](#lstm_standalone_tune), [`LSTM_STANDALONE_SEARCH_SPACE`](#lstm_standalone_search_space)
 
-### LSTM_BATCH_SIZE
+### LSTM_STANDALONE_BATCH_SIZE
 
 **How many training days go into one step. Larger is faster; smaller adjusts the network more often.**
 
 - If you leave it out: `32`
+- Also changes, unless set themselves: [`LSTM_HYBRID_BATCH_SIZE`](#lstm_hybrid_batch_size)
 - Value: a whole number from 1
-- Used when [`LSTM_TUNE`](#lstm_tune) is `"never"`, or when [`LSTM_SEARCH_SPACE`](#lstm_search_space) leaves out `batch_size`
-- See also: [`LSTM_TUNE`](#lstm_tune), [`LSTM_SEARCH_SPACE`](#lstm_search_space)
+- Used when [`LSTM_STANDALONE_TUNE`](#lstm_standalone_tune) is `"never"`, or when [`LSTM_STANDALONE_SEARCH_SPACE`](#lstm_standalone_search_space) leaves out `batch_size`
+- See also: [`LSTM_STANDALONE_TUNE`](#lstm_standalone_tune), [`LSTM_STANDALONE_SEARCH_SPACE`](#lstm_standalone_search_space)
 
-### LSTM_MAX_EPOCHS
+### LSTM_STANDALONE_MAX_EPOCHS
 
-**The most passes through the training data.** Training usually stops earlier, see `LSTM_PATIENCE`. Never tuned.
+**The most passes through the training data.** Training usually stops earlier, see `LSTM_STANDALONE_PATIENCE`. Never tuned.
 
 - If you leave it out: `100`
+- Also changes, unless set themselves: [`LSTM_HYBRID_MAX_EPOCHS`](#lstm_hybrid_max_epochs)
 - Value: a whole number from 1
-- See also: [`LSTM_PATIENCE`](#lstm_patience)
+- See also: [`LSTM_STANDALONE_PATIENCE`](#lstm_standalone_patience)
 
-### LSTM_PATIENCE
+### LSTM_STANDALONE_PATIENCE
 
 **Training stops after this many passes without improvement on the validation days.** Never tuned.
 
 - If you leave it out: `10`
+- Also changes, unless set themselves: [`LSTM_HYBRID_PATIENCE`](#lstm_hybrid_patience)
 - Value: a whole number from 1
-- See also: [`LSTM_MAX_EPOCHS`](#lstm_max_epochs), [`LSTM_VAL_FRACTION`](#lstm_val_fraction)
+- See also: [`LSTM_STANDALONE_MAX_EPOCHS`](#lstm_standalone_max_epochs), [`LSTM_STANDALONE_VAL_FRACTION`](#lstm_standalone_val_fraction)
 
-### LSTM_VAL_FRACTION
+### LSTM_STANDALONE_VAL_FRACTION
 
 **The share of the training days kept apart to decide when training stops.** Always the most recent ones. Never tuned.
 
 - If you leave it out: `0.15`
+- Also changes, unless set themselves: [`LSTM_HYBRID_VAL_FRACTION`](#lstm_hybrid_val_fraction)
 - Value: a number between 0 and 1
-- See also: [`LSTM_PATIENCE`](#lstm_patience)
+- See also: [`LSTM_STANDALONE_PATIENCE`](#lstm_standalone_patience)
 
-### LSTM_WINSOR_LIMITS
+### LSTM_STANDALONE_WINSOR_LIMITS
 
 **The share of extreme inputs that is cut, as (lowest, highest).** (0.01, 0.01) limits the lowest and the highest 1% of the returns and squared returns the network sees; (0, 0) cuts nothing. What it learns to forecast is not cut.
 
 - If you leave it out: `(0.01, 0.01)`
+- Also changes, unless set themselves: [`LSTM_HYBRID_WINSOR_LIMITS`](#lstm_hybrid_winsor_limits)
 - Value: two numbers from 0 to below 0.5
 
-### LSTM_RETRANSFORM
+### LSTM_STANDALONE_RETRANSFORM
 
 **How the network's output, a logarithm, becomes a variance.** Hybrids in `"residual"` mode do not use logarithms and are not affected.
 
 - If you leave it out: `"smearing"`
+- Also changes, unless set themselves: [`LSTM_HYBRID_RETRANSFORM`](#lstm_hybrid_retransform)
 
 | Options | Meaning |
 |---|---|
 | `"smearing"` | With Duan's correction, so the forecast is right on average. |
 | `"none"` | Without it. The forecasts are far too low; only to show the effect. |
 
-### LSTM_DEVICE
+## Machine learning: LSTM-COMB and LSTM hybrids
 
-**Where the networks are computed.** The device changes the numbers slightly, so use one for all runs you compare.
+### LSTM_HYBRID_LOOKBACK
 
-- If you leave it out: `"cpu"`
-- `None`: A graphics unit if there is one, otherwise the processor: another computer can give other numbers.
+**The number of past days that go into LSTM-COMB and the LSTM hybrids.** Works as `LSTM_STANDALONE_LOOKBACK`.
+
+- If you leave it out: the value of [`LSTM_STANDALONE_LOOKBACK`](#lstm_standalone_lookback)
+- Value: a whole number from 1
+
+### LSTM_HYBRID_TUNE
+
+**When the hyperparameters of LSTM-COMB and the LSTM hybrids are searched.** Works as `LSTM_STANDALONE_TUNE`.
+
+- If you leave it out: the value of [`LSTM_STANDALONE_TUNE`](#lstm_standalone_tune)
+- See also: [`LSTM_HYBRID_SEARCH_SPACE`](#lstm_hybrid_search_space), [`LSTM_HYBRID_N_TRIALS`](#lstm_hybrid_n_trials), [`LSTM_HYBRID_HIDDEN_SIZE`](#lstm_hybrid_hidden_size), [`LSTM_HYBRID_NUM_LAYERS`](#lstm_hybrid_num_layers), [`LSTM_HYBRID_DROPOUT`](#lstm_hybrid_dropout), [`LSTM_HYBRID_LR`](#lstm_hybrid_lr), [`LSTM_HYBRID_BATCH_SIZE`](#lstm_hybrid_batch_size), [`XGB_HYBRID_TUNE`](#xgb_hybrid_tune)
+- Options: the same as for [`XGB_STANDALONE_TUNE`](#xgb_standalone_tune)
+
+### LSTM_HYBRID_N_TRIALS
+
+**How many combinations a search for LSTM-COMB and the LSTM hybrids tries.** Works as `LSTM_STANDALONE_N_TRIALS`.
+
+- If you leave it out: the value of [`LSTM_STANDALONE_N_TRIALS`](#lstm_standalone_n_trials)
+- Value: a whole number from 1
+- See also: [`LSTM_HYBRID_SEARCH_SPACE`](#lstm_hybrid_search_space)
+
+### LSTM_HYBRID_SEARCH_SPACE
+
+**Which hyperparameters of LSTM-COMB and the LSTM hybrids are searched, and which values are tried.** Works as `LSTM_STANDALONE_SEARCH_SPACE`.
+
+- If you leave it out: the value of [`LSTM_STANDALONE_SEARCH_SPACE`](#lstm_standalone_search_space)
+- Value: a dict with the values to try, e.g. `{"hidden_size": [16, 32], "lr": (0.001, 0.01)}`
+- See also: [`LSTM_HYBRID_TUNE`](#lstm_hybrid_tune), [`LSTM_HYBRID_HIDDEN_SIZE`](#lstm_hybrid_hidden_size), [`LSTM_HYBRID_NUM_LAYERS`](#lstm_hybrid_num_layers), [`LSTM_HYBRID_DROPOUT`](#lstm_hybrid_dropout), [`LSTM_HYBRID_LR`](#lstm_hybrid_lr), [`LSTM_HYBRID_BATCH_SIZE`](#lstm_hybrid_batch_size)
+
+| Hyperparameter | Meaning |
+|---|---|
+| `hidden_size` | A list of the values to try, each one a whole number from 1. Without a search: `LSTM_HYBRID_HIDDEN_SIZE`. |
+| `num_layers` | A list of the values to try, each one a whole number from 1. Without a search: `LSTM_HYBRID_NUM_LAYERS`. |
+| `dropout` | The lowest and the highest value, each one a number from 0 to below 1. Without a search: `LSTM_HYBRID_DROPOUT`. |
+| `lr` | The lowest and the highest value, each one a number above 0. Without a search: `LSTM_HYBRID_LR`. |
+| `batch_size` | A list of the values to try, each one a whole number from 1. Without a search: `LSTM_HYBRID_BATCH_SIZE`. |
+
+### LSTM_HYBRID_HIDDEN_SIZE
+
+**The size of the network: units per layer.**
+
+- If you leave it out: the value of [`LSTM_STANDALONE_HIDDEN_SIZE`](#lstm_standalone_hidden_size)
+- Value: a whole number from 1
+- Used when [`LSTM_HYBRID_TUNE`](#lstm_hybrid_tune) is `"never"`, or when [`LSTM_HYBRID_SEARCH_SPACE`](#lstm_hybrid_search_space) leaves out `hidden_size`
+- See also: [`LSTM_HYBRID_TUNE`](#lstm_hybrid_tune), [`LSTM_HYBRID_SEARCH_SPACE`](#lstm_hybrid_search_space)
+
+### LSTM_HYBRID_NUM_LAYERS
+
+**The number of LSTM layers.**
+
+- If you leave it out: the value of [`LSTM_STANDALONE_NUM_LAYERS`](#lstm_standalone_num_layers)
+- Value: a whole number from 1
+- Used when [`LSTM_HYBRID_TUNE`](#lstm_hybrid_tune) is `"never"`, or when [`LSTM_HYBRID_SEARCH_SPACE`](#lstm_hybrid_search_space) leaves out `num_layers`
+- See also: [`LSTM_HYBRID_TUNE`](#lstm_hybrid_tune), [`LSTM_HYBRID_SEARCH_SPACE`](#lstm_hybrid_search_space)
+
+### LSTM_HYBRID_DROPOUT
+
+**The share of units switched off at random in training, against overfitting.**
+
+- If you leave it out: the value of [`LSTM_STANDALONE_DROPOUT`](#lstm_standalone_dropout)
+- Value: a number from 0 to below 1
+- Used when [`LSTM_HYBRID_TUNE`](#lstm_hybrid_tune) is `"never"`, or when [`LSTM_HYBRID_SEARCH_SPACE`](#lstm_hybrid_search_space) leaves out `dropout`
+- See also: [`LSTM_HYBRID_TUNE`](#lstm_hybrid_tune), [`LSTM_HYBRID_SEARCH_SPACE`](#lstm_hybrid_search_space)
+
+### LSTM_HYBRID_LR
+
+**The learning rate: how large the steps of the training are.**
+
+- If you leave it out: the value of [`LSTM_STANDALONE_LR`](#lstm_standalone_lr)
+- Value: a number above 0
+- Used when [`LSTM_HYBRID_TUNE`](#lstm_hybrid_tune) is `"never"`, or when [`LSTM_HYBRID_SEARCH_SPACE`](#lstm_hybrid_search_space) leaves out `lr`
+- See also: [`LSTM_HYBRID_TUNE`](#lstm_hybrid_tune), [`LSTM_HYBRID_SEARCH_SPACE`](#lstm_hybrid_search_space)
+
+### LSTM_HYBRID_BATCH_SIZE
+
+**How many training days go into one step. Larger is faster; smaller adjusts the network more often.**
+
+- If you leave it out: the value of [`LSTM_STANDALONE_BATCH_SIZE`](#lstm_standalone_batch_size)
+- Value: a whole number from 1
+- Used when [`LSTM_HYBRID_TUNE`](#lstm_hybrid_tune) is `"never"`, or when [`LSTM_HYBRID_SEARCH_SPACE`](#lstm_hybrid_search_space) leaves out `batch_size`
+- See also: [`LSTM_HYBRID_TUNE`](#lstm_hybrid_tune), [`LSTM_HYBRID_SEARCH_SPACE`](#lstm_hybrid_search_space)
+
+### LSTM_HYBRID_MAX_EPOCHS
+
+**The most passes through the training data.** Works as `LSTM_STANDALONE_MAX_EPOCHS`.
+
+- If you leave it out: the value of [`LSTM_STANDALONE_MAX_EPOCHS`](#lstm_standalone_max_epochs)
+- Value: a whole number from 1
+- See also: [`LSTM_HYBRID_PATIENCE`](#lstm_hybrid_patience)
+
+### LSTM_HYBRID_PATIENCE
+
+**Training stops after this many passes without improvement on the validation days.** Works as `LSTM_STANDALONE_PATIENCE`.
+
+- If you leave it out: the value of [`LSTM_STANDALONE_PATIENCE`](#lstm_standalone_patience)
+- Value: a whole number from 1
+- See also: [`LSTM_HYBRID_MAX_EPOCHS`](#lstm_hybrid_max_epochs), [`LSTM_HYBRID_VAL_FRACTION`](#lstm_hybrid_val_fraction)
+
+### LSTM_HYBRID_VAL_FRACTION
+
+**The share of the training days kept apart to decide when training stops.** Works as `LSTM_STANDALONE_VAL_FRACTION`.
+
+- If you leave it out: the value of [`LSTM_STANDALONE_VAL_FRACTION`](#lstm_standalone_val_fraction)
+- Value: a number between 0 and 1
+- See also: [`LSTM_HYBRID_PATIENCE`](#lstm_hybrid_patience)
+
+### LSTM_HYBRID_WINSOR_LIMITS
+
+**The share of extreme inputs that is cut, as (lowest, highest).** Works as `LSTM_STANDALONE_WINSOR_LIMITS`.
+
+- If you leave it out: the value of [`LSTM_STANDALONE_WINSOR_LIMITS`](#lstm_standalone_winsor_limits)
+- Value: two numbers from 0 to below 0.5
+
+### LSTM_HYBRID_RETRANSFORM
+
+**How the network's output, a logarithm, becomes a variance.** Works as `LSTM_STANDALONE_RETRANSFORM`.
+
+- If you leave it out: the value of [`LSTM_STANDALONE_RETRANSFORM`](#lstm_standalone_retransform)
 
 | Options | Meaning |
 |---|---|
-| `"cpu"` | The processor. A repeated run gives identical numbers. |
-| `"mps"` | The graphics unit of a Mac. Identical repetition is not guaranteed. |
-| `"cuda"` | An NVIDIA graphics card. Identical repetition is not guaranteed. |
+| `"smearing"` | With Duan's correction, so the forecast is right on average. |
+| `"none"` | Without it. The forecasts are far too low; only to show the effect. |
 
 ## Tests and tables
 
@@ -1027,70 +1202,53 @@ from volatility_pipeline.experiment import A1, settings
 
 # Optuna searches all hyperparameters, in the standard ranges.
 standard_search = dict(
-    # XGB-Standalone
-    XGB_TUNE="first",  # or "always"
-    XGB_N_TRIALS=50,
-    XGB_SEARCH_SPACE={"n_estimators": (50, 500), "max_depth": (2, 7),
-                      "learning_rate": (0.01, 0.3), "subsample": (0.5, 1.0),
-                      "colsample_bytree": (0.5, 1.0), "min_child_weight": (1, 20),
-                      "reg_alpha": (0.0001, 10.0), "reg_lambda": (0.0001, 10.0)},
-    # XGB-COMB and the XGB hybrids
-    HYBRID_TUNE="first",  # or "always"
-    HYBRID_N_TRIALS=50,
-    HYBRID_SEARCH_SPACE={"n_estimators": (50, 500), "max_depth": (2, 7),
-                         "learning_rate": (0.01, 0.3), "subsample": (0.5, 1.0),
-                         "colsample_bytree": (0.5, 1.0), "min_child_weight": (1, 20),
-                         "reg_alpha": (0.0001, 10.0), "reg_lambda": (0.0001, 10.0)},
-    # all LSTM models
-    LSTM_TUNE="first",  # or "always"
-    LSTM_N_TRIALS=20,
-    LSTM_SEARCH_SPACE={"hidden_size": [16, 32, 64], "num_layers": [1, 2],
-                       "dropout": (0.0, 0.4), "lr": (0.0001, 0.01),
-                       "batch_size": [32, 64, 128]},
+    # XGB-Standalone; XGB-COMB and the XGB hybrids follow
+    XGB_STANDALONE_TUNE="first",  # or "always"
+    XGB_STANDALONE_N_TRIALS=50,
+    XGB_STANDALONE_SEARCH_SPACE={"n_estimators": (50, 500), "max_depth": (2, 7),
+                                 "learning_rate": (0.01, 0.3), "subsample": (0.5, 1.0),
+                                 "colsample_bytree": (0.5, 1.0),
+                                 "min_child_weight": (1, 20), "reg_alpha": (0.0001, 10.0),
+                                 "reg_lambda": (0.0001, 10.0)},
+    # LSTM-Standalone; LSTM-COMB and the LSTM hybrids follow
+    LSTM_STANDALONE_TUNE="first",  # or "always"
+    LSTM_STANDALONE_N_TRIALS=20,
+    LSTM_STANDALONE_SEARCH_SPACE={"hidden_size": [16, 32, 64], "num_layers": [1, 2],
+                                  "dropout": (0.0, 0.4), "lr": (0.0001, 0.01),
+                                  "batch_size": [32, 64, 128]},
 )
 
 # Optuna searches only what you list. The rest is fixed, by you or at the package's value.
 own_search = dict(
-    # XGB-Standalone
-    XGB_TUNE="first",  # or "always"
-    XGB_N_TRIALS=30,
-    XGB_SEARCH_SPACE={"n_estimators": (100, 400), "max_depth": (2, 4),
-                      "learning_rate": (0.01, 0.1)},  # searched
-    XGB_PARAMS={"min_child_weight": 10},  # fixed
-    # XGB-COMB and the XGB hybrids
-    HYBRID_TUNE="first",  # or "always"
-    HYBRID_N_TRIALS=30,
-    HYBRID_SEARCH_SPACE={"n_estimators": (100, 400), "max_depth": (2, 4),
-                         "learning_rate": (0.01, 0.1)},  # searched
-    HYBRID_PARAMS={"min_child_weight": 10},  # fixed
-    # all LSTM models
-    LSTM_TUNE="first",  # or "always"
-    LSTM_N_TRIALS=30,
-    LSTM_SEARCH_SPACE={"hidden_size": [16, 32], "lr": (0.0005, 0.005)},  # searched
-    LSTM_NUM_LAYERS=1,  # fixed
-    LSTM_DROPOUT=0.1,  # fixed
-    LSTM_BATCH_SIZE=64,  # fixed
+    # XGB-Standalone; XGB-COMB and the XGB hybrids follow
+    XGB_STANDALONE_TUNE="first",  # or "always"
+    XGB_STANDALONE_N_TRIALS=30,
+    XGB_STANDALONE_SEARCH_SPACE={"n_estimators": (100, 400), "max_depth": (2, 4),
+                                 "learning_rate": (0.01, 0.1)},  # searched
+    XGB_STANDALONE_PARAMS={"min_child_weight": 10},  # fixed
+    # LSTM-Standalone; LSTM-COMB and the LSTM hybrids follow
+    LSTM_STANDALONE_TUNE="first",  # or "always"
+    LSTM_STANDALONE_N_TRIALS=30,
+    LSTM_STANDALONE_SEARCH_SPACE={"hidden_size": [16, 32], "lr": (0.0005, 0.005)},  # searched
+    LSTM_STANDALONE_NUM_LAYERS=1,  # fixed
+    LSTM_STANDALONE_DROPOUT=0.1,  # fixed
+    LSTM_STANDALONE_BATCH_SIZE=64,  # fixed
 )
 
 # No Optuna: every value is yours. These are the package's, as a start.
 no_search = dict(
-    # XGB-Standalone
-    XGB_TUNE="never",
-    XGB_PARAMS={"n_estimators": 200, "max_depth": 4, "learning_rate": 0.05,
-                "subsample": 0.8, "colsample_bytree": 0.8, "min_child_weight": 5,
-                "reg_alpha": 0.1, "reg_lambda": 1.0},
-    # XGB-COMB and the XGB hybrids
-    HYBRID_TUNE="never",
-    HYBRID_PARAMS={"n_estimators": 200, "max_depth": 4, "learning_rate": 0.05,
-                   "subsample": 0.8, "colsample_bytree": 0.8, "min_child_weight": 5,
-                   "reg_alpha": 0.1, "reg_lambda": 1.0},
-    # all LSTM models
-    LSTM_TUNE="never",
-    LSTM_HIDDEN_SIZE=32,
-    LSTM_NUM_LAYERS=1,
-    LSTM_DROPOUT=0.2,
-    LSTM_LR=0.001,
-    LSTM_BATCH_SIZE=32,
+    # XGB-Standalone; XGB-COMB and the XGB hybrids follow
+    XGB_STANDALONE_TUNE="never",
+    XGB_STANDALONE_PARAMS={"n_estimators": 200, "max_depth": 4, "learning_rate": 0.05,
+                           "subsample": 0.8, "colsample_bytree": 0.8, "min_child_weight": 5,
+                           "reg_alpha": 0.1, "reg_lambda": 1.0},
+    # LSTM-Standalone; LSTM-COMB and the LSTM hybrids follow
+    LSTM_STANDALONE_TUNE="never",
+    LSTM_STANDALONE_HIDDEN_SIZE=32,
+    LSTM_STANDALONE_NUM_LAYERS=1,
+    LSTM_STANDALONE_DROPOUT=0.2,
+    LSTM_STANDALONE_LR=0.001,
+    LSTM_STANDALONE_BATCH_SIZE=32,
 )
 
 # 2. The scenario
@@ -1131,29 +1289,53 @@ c = settings(A1,
     GARCH_EW=True,  # or False
     COMBINER_MODELS=["xgb", "lstm"],
     # COMBINER_GARCH_SPECS=...,  # follows GARCH_SPECS
-    HYBRID_SPECS=[],
-    # LSTM_HYBRID_SPECS=...,  # follows HYBRID_SPECS
+    XGB_HYBRID_SPECS=[],
+    # LSTM_HYBRID_SPECS=...,  # follows XGB_HYBRID_SPECS
 
-    # Machine learning: inputs and XGB
+    # Machine learning: all models
     ML_N_LAGS=10,
-    # XGB_N_LAGS=...,  # follows ML_N_LAGS
-    XGB_USE_RETURNS=True,  # or False
-    XGB_OPTUNA_JOBS=1,
-    # HYBRID_N_LAGS=...,  # follows ML_N_LAGS
-    HYBRID_USE_RETURNS=True,  # or False
-    HYBRID_OPTUNA_JOBS=1,
-
-    # Machine learning: LSTM
-    # LSTM_LOOKBACK=...,  # follows ML_N_LAGS
-    LSTM_MAX_EPOCHS=100,
-    LSTM_PATIENCE=10,
-    LSTM_VAL_FRACTION=0.15,
-    LSTM_WINSOR_LIMITS=(0.01, 0.01),
-    LSTM_RETRANSFORM="smearing",  # or "none"
     LSTM_DEVICE="cpu",  # or "mps", "cuda"
 
     # Hyperparameters: one of the blocks above
     **standard_search,  # or **own_search, or **no_search
+
+    # Machine learning: XGB-Standalone
+    # XGB_STANDALONE_N_LAGS=...,  # follows ML_N_LAGS
+    XGB_STANDALONE_USE_RETURNS=True,  # or False
+    XGB_STANDALONE_OPTUNA_JOBS=1,
+
+    # Machine learning: XGB-COMB and XGB hybrids
+    # XGB_HYBRID_N_LAGS=...,  # follows XGB_STANDALONE_N_LAGS
+    # XGB_HYBRID_USE_RETURNS=...,  # follows XGB_STANDALONE_USE_RETURNS
+    # XGB_HYBRID_TUNE=...,  # follows XGB_STANDALONE_TUNE
+    # XGB_HYBRID_N_TRIALS=...,  # follows XGB_STANDALONE_N_TRIALS
+    # XGB_HYBRID_OPTUNA_JOBS=...,  # follows XGB_STANDALONE_OPTUNA_JOBS
+    # XGB_HYBRID_SEARCH_SPACE=...,  # follows XGB_STANDALONE_SEARCH_SPACE
+    # XGB_HYBRID_PARAMS=...,  # follows XGB_STANDALONE_PARAMS
+
+    # Machine learning: LSTM-Standalone
+    # LSTM_STANDALONE_LOOKBACK=...,  # follows ML_N_LAGS
+    LSTM_STANDALONE_MAX_EPOCHS=100,
+    LSTM_STANDALONE_PATIENCE=10,
+    LSTM_STANDALONE_VAL_FRACTION=0.15,
+    LSTM_STANDALONE_WINSOR_LIMITS=(0.01, 0.01),
+    LSTM_STANDALONE_RETRANSFORM="smearing",  # or "none"
+
+    # Machine learning: LSTM-COMB and LSTM hybrids
+    # LSTM_HYBRID_LOOKBACK=...,  # follows LSTM_STANDALONE_LOOKBACK
+    # LSTM_HYBRID_TUNE=...,  # follows LSTM_STANDALONE_TUNE
+    # LSTM_HYBRID_N_TRIALS=...,  # follows LSTM_STANDALONE_N_TRIALS
+    # LSTM_HYBRID_SEARCH_SPACE=...,  # follows LSTM_STANDALONE_SEARCH_SPACE
+    # LSTM_HYBRID_HIDDEN_SIZE=...,  # follows LSTM_STANDALONE_HIDDEN_SIZE
+    # LSTM_HYBRID_NUM_LAYERS=...,  # follows LSTM_STANDALONE_NUM_LAYERS
+    # LSTM_HYBRID_DROPOUT=...,  # follows LSTM_STANDALONE_DROPOUT
+    # LSTM_HYBRID_LR=...,  # follows LSTM_STANDALONE_LR
+    # LSTM_HYBRID_BATCH_SIZE=...,  # follows LSTM_STANDALONE_BATCH_SIZE
+    # LSTM_HYBRID_MAX_EPOCHS=...,  # follows LSTM_STANDALONE_MAX_EPOCHS
+    # LSTM_HYBRID_PATIENCE=...,  # follows LSTM_STANDALONE_PATIENCE
+    # LSTM_HYBRID_VAL_FRACTION=...,  # follows LSTM_STANDALONE_VAL_FRACTION
+    # LSTM_HYBRID_WINSOR_LIMITS=...,  # follows LSTM_STANDALONE_WINSOR_LIMITS
+    # LSTM_HYBRID_RETRANSFORM=...,  # follows LSTM_STANDALONE_RETRANSFORM
 
     # Tests and tables
     TEST_LOSS="qlike",  # or "squared", "absolute"

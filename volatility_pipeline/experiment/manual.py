@@ -49,6 +49,12 @@ def _unset(name: str, link=str, code=str) -> str:
             f"{value}, or {code(_code(rule(None)))} when {link(source)} is {code('None')}")
 
 
+def _followers(name: str) -> list[str]:
+    """The settings that change together with this one, also through another one."""
+    direct = [follower for follower, (source, _) in FOLLOWS.items() if source == name]
+    return [f for d in direct for f in (d, *_followers(d))]
+
+
 # ---------------------------------------------------------------------------
 # In a notebook
 # ---------------------------------------------------------------------------
@@ -82,7 +88,7 @@ def _overview(found: Mapping, c: Mapping | None) -> str:
         for name in names:
             value = _START_VALUES[name] if c is None else c[name]
             changed = "*" if c is not None and value != _START_VALUES[name] else " "
-            lines.append(f"{changed} {name:<21} {textwrap.shorten(_code(value), 27, placeholder=' ...'):<27} "
+            lines.append(f"{changed} {name:<29} {textwrap.shorten(_code(value), 27, placeholder=' ...'):<27} "
                          f"{REFERENCE[name].what}")
     what = ("The values are those you get without naming the setting." if c is None else
             "* marks the values that differ from A1's.")
@@ -97,7 +103,7 @@ def _one(name: str, c: Mapping | None) -> str:
     if c is not None:
         lines += [f"  In this scenario:  {_code(c[name])}"]
     lines += [textwrap.fill(line, 110, initial_indent="  ", subsequent_indent="    ")
-              for line in (f"If you leave it out:  {_unset(name)}", *_notes(s))]
+              for line in (f"If you leave it out:  {_unset(name)}", *_notes(name))]
     for title, options in _option_lists(s):
         lines += ["", f"  {title}:"]
         shown = {v: v if s.entries else _code(v) for v in options}
@@ -118,9 +124,11 @@ def _option_lists(s: Setting) -> list[tuple[str, Mapping]]:
     return [("A list of these" if s.many else "Options", s.options)] if s.options else []
 
 
-def _notes(s: Setting, link=str, code=str, text=str) -> list[str]:
+def _notes(name: str, link=str, code=str, text=str) -> list[str]:
     """Everything but the options. `link` is applied to names of settings, `code` to values."""
-    out = []
+    s, out = REFERENCE[name], []
+    if _followers(name):
+        out.append(f"Also changes, unless set themselves: {', '.join(map(link, _followers(name)))}")
     if s.kind:
         out.append(f"{'Or' if s.options else 'Value'}: {text(s.kind)}")
     if s.none:
@@ -170,7 +178,7 @@ def _reference() -> str:
         for name, s in entries.items():
             out += ["", f"### {name}", "", f"**{_marked(s.what)}**" + (f" {_marked(s.more)}" if s.more else ""), "",
                     f"- If you leave it out: {_unset(name, link, code)}"]
-            out += [f"- {line}" for line in _notes(s, link, code, _marked)]
+            out += [f"- {line}" for line in _notes(name, link, code, _marked)]
             tables = []
             for title, options in _option_lists(s):
                 first = shown.setdefault(id(options), name)
@@ -183,29 +191,30 @@ def _reference() -> str:
     return "\n".join(out)
 
 
-#: The models that each group of hyperparameter settings is for.
-_GROUPS = {"XGB": "XGB-Standalone", "HYBRID": "XGB-COMB and the XGB hybrids",
-           "LSTM": "all LSTM models"}
+#: The groups of hyperparameter settings that the blocks of the template name.
+_GROUPS = {"XGB_STANDALONE": "XGB-Standalone; XGB-COMB and the XGB hybrids follow",
+           "LSTM_STANDALONE": "LSTM-Standalone; LSTM-COMB and the LSTM hybrids follow"}
 
 
 def _variants() -> list[tuple[str, str, dict]]:
     """Three ways to set the hyperparameters: (name, what it does, settings)."""
-    standard = {f"{g}_{s}": A1[f"{g}_{s}"] for g in _GROUPS
-                for s in ("TUNE", "N_TRIALS", "SEARCH_SPACE")}
+    def full(group, chosen):
+        return {f"{group}_{name}": value for name, value in chosen.items()}
 
-    trees = {"n_estimators": (100, 400), "max_depth": (2, 4), "learning_rate": (0.01, 0.1)}
-    own = {f"{g}_{s}": value for g in ("XGB", "HYBRID")
-           for s, value in (("TUNE", "first"), ("N_TRIALS", 30), ("SEARCH_SPACE", trees),
-                            ("PARAMS", {"min_child_weight": 10}))}
-    own |= {"LSTM_TUNE": "first", "LSTM_N_TRIALS": 30,
-            "LSTM_SEARCH_SPACE": {"hidden_size": (16, 32), "lr": (0.0005, 0.005)},
-            "LSTM_NUM_LAYERS": 1, "LSTM_DROPOUT": 0.1, "LSTM_BATCH_SIZE": 64}
-
-    values = {h: _DEFAULT_XGB_PARAMS[h] for h in XGB_HYPERPARAMETERS}
-    fixed = {f"{g}_{s}": value for g in ("XGB", "HYBRID")
-             for s, value in (("TUNE", "never"), ("PARAMS", values))}
-    fixed |= {"LSTM_TUNE": "never",
-              **{f"LSTM_{h.upper()}": A1[f"LSTM_{h.upper()}"] for h in LSTM_HYPERPARAMETERS}}
+    searched = ("TUNE", "N_TRIALS", "SEARCH_SPACE")
+    standard = {f"{g}_{name}": A1[f"{g}_{name}"] for g in _GROUPS for name in searched}
+    own = full("XGB_STANDALONE", {
+        "TUNE": "first", "N_TRIALS": 30,
+        "SEARCH_SPACE": {"n_estimators": (100, 400), "max_depth": (2, 4), "learning_rate": (0.01, 0.1)},
+        "PARAMS": {"min_child_weight": 10}})
+    own |= full("LSTM_STANDALONE", {
+        "TUNE": "first", "N_TRIALS": 30,
+        "SEARCH_SPACE": {"hidden_size": (16, 32), "lr": (0.0005, 0.005)},
+        "NUM_LAYERS": 1, "DROPOUT": 0.1, "BATCH_SIZE": 64})
+    fixed = full("XGB_STANDALONE", {
+        "TUNE": "never", "PARAMS": {h: _DEFAULT_XGB_PARAMS[h] for h in XGB_HYPERPARAMETERS}})
+    fixed |= full("LSTM_STANDALONE", {
+        "TUNE": "never", **{h.upper(): A1[f"LSTM_STANDALONE_{h.upper()}"] for h in LSTM_HYPERPARAMETERS}})
 
     return [
         ("standard_search", "Optuna searches all hyperparameters, in the standard ranges.", standard),
@@ -259,7 +268,7 @@ def _template() -> str:
             options = [] if s.many or s.parts else [_code(v) for v in s.options or () if v != value]
             lines += _lines(name, value, f"or {len(options)} others, see {name}" if len(options) > 3
                             else f"or {', '.join(options)}" if options else "")
-        if topic.startswith("Machine learning: LSTM"):
+        if topic == "Machine learning: all models":
             lines += ["", "    # Hyperparameters: one of the blocks above",
                       f"    **{first},  # or {', or '.join(f'**{n}' for n in others)}"]
     return "\n".join(["```python", *lines, ")", "```"]).replace("\0", " ")

@@ -19,7 +19,7 @@ from volatility_pipeline.experiment import (
     model_names, run_experiment, settings, timing_summary,
 )
 from volatility_pipeline.experiment.progress import NotebookView
-from volatility_pipeline.experiment.settings import RUN_SETTINGS, _plain
+from volatility_pipeline.experiment.settings import FOLLOWS, RENAMED, RUN_SETTINGS, _plain, current_names
 from volatility_pipeline.models import (
     LSTM_HYPERPARAMETERS, LSTM_SEARCH_SPACE, XGB_HYPERPARAMETERS, XGB_SEARCH_SPACE,
 )
@@ -34,7 +34,7 @@ def test_a1_holds_the_settings_of_the_notebook():
     cell = next(s for s in ("".join(c["source"]) for c in cells) if "\nGARCH_SPECS = [" in s)
     namespace = {"os": os, "run_directory": run_directory}
     exec(cell, namespace)
-    notebook = {k: _plain(v) for k, v in collect_config(namespace).items()}
+    notebook = current_names({k: _plain(v) for k, v in collect_config(namespace).items()})
     # Settings added after A1 are not in the notebook; the A1 guard shows they change nothing.
     assert {k: v for k, v in notebook.items() if k in A1} == {k: A1[k] for k in notebook if k in A1}
     # What is left names the run, or has no effect on a result.
@@ -46,16 +46,17 @@ def test_a1_cannot_be_changed():
     with pytest.raises(TypeError):
         A1["REFIT_EVERY"] = 5
     with pytest.raises(TypeError):
-        A1["XGB_SEARCH_SPACE"]["max_depth"] = (1, 2)
+        A1["XGB_STANDALONE_SEARCH_SPACE"]["max_depth"] = (1, 2)
     c = settings(A1)
-    c["REFIT_EVERY"], c["XGB_SEARCH_SPACE"]["max_depth"] = 5, (1, 2)
-    assert A1["REFIT_EVERY"] == 10 and A1["XGB_SEARCH_SPACE"]["max_depth"] == (2, 7)
+    c["REFIT_EVERY"], c["XGB_STANDALONE_SEARCH_SPACE"]["max_depth"] = 5, (1, 2)
+    assert A1["REFIT_EVERY"] == 10 and A1["XGB_STANDALONE_SEARCH_SPACE"]["max_depth"] == (2, 7)
 
 
 def test_a1_searches_what_its_notebook_searches():
     """The notebook names no ranges, so it gets those of the models."""
-    assert A1["XGB_SEARCH_SPACE"] == A1["HYBRID_SEARCH_SPACE"] == _plain(XGB_SEARCH_SPACE)
-    assert A1["LSTM_SEARCH_SPACE"] == _plain(LSTM_SEARCH_SPACE)
+    for kind in ("STANDALONE", "HYBRID"):
+        assert A1[f"XGB_{kind}_SEARCH_SPACE"] == _plain(XGB_SEARCH_SPACE)
+        assert A1[f"LSTM_{kind}_SEARCH_SPACE"] == _plain(LSTM_SEARCH_SPACE)
     for space, described in ((XGB_SEARCH_SPACE, XGB_HYPERPARAMETERS),
                              (LSTM_SEARCH_SPACE, LSTM_HYPERPARAMETERS)):
         assert list(space) == list(described)
@@ -70,8 +71,8 @@ def test_a1_searches_what_its_notebook_searches():
     ({"COMBINER_MODELS": "xgb"}, "must be a list"),
     ({"COMBINER_MODELS": None}, "must be a list"),
     ({"MODELS": "GARCH-T"}, "list of names"),
-    ({"HYBRID_SPECS": [("GARCH", "t", "feature")]}, "an entry looks like"),
-    ({"HYBRID_SPECS": [("GARCH", "t")]}, "an entry looks like"),
+    ({"XGB_HYBRID_SPECS": [("GARCH", "t", "feature")]}, "an entry looks like"),
+    ({"XGB_HYBRID_SPECS": [("GARCH", "t")]}, "an entry looks like"),
     ({"WINDOW_SIZE": 750}, "no effect"),
     ({"TEST_START": "2022-01-03"}, "must come after"),
     ({"TICKER": "XX=F"}, "no contract-roll rule"),
@@ -87,20 +88,20 @@ def test_a1_searches_what_its_notebook_searches():
     ({"TEST_END": "2026-12-31"}, "prices end before 2026-06-30"),
     ({"FULL_DATA_START": "2023-01-01"}, "before the data start"),
     # Without these errors, the value would be ignored without a word
-    ({"XGB_PARAMS": {"max_depth": 3}}, "no effect on max_depth: the search chooses that"),
-    ({"LSTM_HIDDEN_SIZE": 64}, "no effect on hidden_size: the search chooses that"),
+    ({"XGB_STANDALONE_PARAMS": {"max_depth": 3}}, "no effect on max_depth: the search chooses that"),
+    ({"LSTM_STANDALONE_HIDDEN_SIZE": 64}, "no effect on hidden_size: the search chooses that"),
     # Hyperparameters
-    ({"XGB_SEARCH_SPACE": {}}, "at least one hyperparameter"),
-    ({"XGB_SEARCH_SPACE": {"depth": (2, 4)}}, "'depth' cannot be searched"),
-    ({"HYBRID_SEARCH_SPACE": {"max_depth": (4, 2)}}, "must be \\(lowest, highest\\)"),
-    ({"XGB_SEARCH_SPACE": {"max_depth": (2.5, 4)}}, "a whole number from 1"),
-    ({"XGB_SEARCH_SPACE": {"reg_alpha": (0, 1)}}, "must be above 0"),
-    ({"LSTM_SEARCH_SPACE": {"lookback": [5, 10]}}, "'lookback' cannot be searched"),
-    ({"LSTM_SEARCH_SPACE": {"hidden_size": []}}, "a whole number from 1"),
-    ({"XGB_TUNE": "never", "XGB_PARAMS": {"depth": 3}}, "XGBoost has no parameter 'depth'"),
-    ({"XGB_TUNE": "never", "XGB_PARAMS": {"max_depth": 0}}, "a whole number from 1"),
-    ({"XGB_TUNE": "never", "XGB_PARAMS": {"random_state": 1}}, "the seed is RANDOM_SEED"),
-    ({"XGB_OPTUNA_JOBS": 4}, "must be one of \\(1,\\)"),
+    ({"XGB_STANDALONE_SEARCH_SPACE": {}}, "at least one hyperparameter"),
+    ({"XGB_STANDALONE_SEARCH_SPACE": {"depth": (2, 4)}}, "'depth' cannot be searched"),
+    ({"XGB_HYBRID_SEARCH_SPACE": {"max_depth": (4, 2)}}, "must be \\(lowest, highest\\)"),
+    ({"XGB_STANDALONE_SEARCH_SPACE": {"max_depth": (2.5, 4)}}, "a whole number from 1"),
+    ({"XGB_STANDALONE_SEARCH_SPACE": {"reg_alpha": (0, 1)}}, "must be above 0"),
+    ({"LSTM_STANDALONE_SEARCH_SPACE": {"lookback": [5, 10]}}, "'lookback' cannot be searched"),
+    ({"LSTM_STANDALONE_SEARCH_SPACE": {"hidden_size": []}}, "a whole number from 1"),
+    ({"XGB_STANDALONE_PARAMS": {"depth": 3}}, "XGBoost has no parameter 'depth'"),
+    ({"XGB_STANDALONE_PARAMS": {"max_depth": 0}}, "a whole number from 1"),
+    ({"XGB_STANDALONE_PARAMS": {"random_state": 1}}, "the seed is RANDOM_SEED"),
+    ({"XGB_STANDALONE_OPTUNA_JOBS": 4}, "must be one of \\(1,\\)"),
     # ... and these would stop a run after all its forecasts
     ({"GARCH_SPECS": [("GARCH", "t")]}, "at least two"),
     ({"COMBINER_GARCH_SPECS": [("GARCH", "t"), ("GARCH", "ged")]}, "are not there"),
@@ -114,15 +115,60 @@ def test_a_wrong_setting_is_an_error(change, message):
 def test_settings_that_follow_another_one():
     c = settings(A1, ML_N_LAGS=20, PROXY_FLOOR_Q=None, GARCH_SPECS=[("GARCH", "t")],
                  GARCH_EW=False)
-    assert (c["XGB_N_LAGS"], c["HYBRID_N_LAGS"], c["LSTM_LOOKBACK"]) == (20, 20, 20)
+    assert (c["XGB_STANDALONE_N_LAGS"], c["XGB_HYBRID_N_LAGS"]) == (20, 20)
+    assert (c["LSTM_STANDALONE_LOOKBACK"], c["LSTM_HYBRID_LOOKBACK"]) == (20, 20)
     assert (c["ML_TARGET_FLOOR_Q"], c["REALGARCH_FLOOR_Q"]) == (0.01, 0.001)
     assert c["COMBINER_GARCH_SPECS"] == (("GARCH", "t"),)
     # Set itself, it stays, also when these settings are the starting point of others.
-    own = settings(A1, LSTM_LOOKBACK=5)
-    assert (own["LSTM_LOOKBACK"], own["XGB_N_LAGS"]) == (5, 10)
+    own = settings(A1, LSTM_STANDALONE_LOOKBACK=5)
+    assert (own["LSTM_STANDALONE_LOOKBACK"], own["XGB_STANDALONE_N_LAGS"]) == (5, 10)
     later = settings(own, ML_N_LAGS=20)
-    assert (later["LSTM_LOOKBACK"], later["XGB_N_LAGS"]) == (5, 20)
+    assert (later["LSTM_STANDALONE_LOOKBACK"], later["XGB_STANDALONE_N_LAGS"]) == (5, 20)
     assert settings(later) == later
+
+
+def test_the_hybrids_follow_the_standalone_models():
+    pairs = [(n, n.replace("STANDALONE", "HYBRID")) for n in A1 if "_STANDALONE_" in n]
+    assert len(pairs) == 7 + 14
+    assert all(FOLLOWS[hybrid][0] == alone and A1[hybrid] == A1[alone] for alone, hybrid in pairs)
+
+    fixed = dict(XGB_STANDALONE_TUNE="never", XGB_STANDALONE_PARAMS={"max_depth": 3, "gamma": 0.1},
+                 LSTM_STANDALONE_TUNE="never", LSTM_STANDALONE_HIDDEN_SIZE=64)
+    c = settings(A1, TICKER="BZ=F", **fixed)
+    assert all(c[hybrid] == c[alone] for alone, hybrid in pairs)
+    assert settings(A1, LSTM_HYBRID_TUNE="never")["LSTM_STANDALONE_TUNE"] == "first"
+
+    # Searched hybrids take over values they do not need. That is no mistake of the user ...
+    c = settings(A1, TICKER="BZ=F", **fixed, XGB_HYBRID_TUNE="first", LSTM_HYBRID_TUNE="first")
+    assert settings(c) == c
+    tuning = describe_models(c)["tuning"]
+    assert tuning["XGB-Standalone"] == "none; fixed max_depth 3, gamma 0.1"
+    assert tuning["XGB-COMB"] == "once, 50 trials; fixed gamma 0.1"
+    assert tuning["LSTM-Standalone"] == "none; fixed hidden_size 64"
+    assert tuning["LSTM-COMB"] == "once, 20 trials"
+    # ... but the same values set for the hybrids are.
+    for own in ({"XGB_HYBRID_PARAMS": {"max_depth": 3}}, {"LSTM_HYBRID_HIDDEN_SIZE": 64}):
+        with pytest.raises(ValueError, match="HYBRID_.* has no effect on"):
+            settings(A1, **fixed, XGB_HYBRID_TUNE="first", LSTM_HYBRID_TUNE="first", **own)
+
+
+def test_old_names_are_refused_and_understood_in_saved_runs():
+    for old, message in {
+            "XGB_TUNE": "XGB_TUNE is now XGB_STANDALONE_TUNE, and XGB_HYBRID_TUNE follows it",
+            "HYBRID_TUNE": r"HYBRID_TUNE is now XGB_HYBRID_TUNE\.",
+            "LSTM_LR": "LSTM_LR is now LSTM_STANDALONE_LR, and LSTM_HYBRID_LR follows it",
+            "HYBRID_SPECS": "HYBRID_SPECS is now XGB_HYBRID_SPECS"}.items():
+        with pytest.raises(ValueError, match=message):
+            settings(A1, **{old: None})
+    assert not set(RENAMED) & set(A1)
+    assert {new for names in RENAMED.values() for new in names} <= set(A1)
+    saved = {"XGB_TUNE": "never", "HYBRID_TUNE": "first", "LSTM_LR": 0.1, "N_BOOT": 1000}
+    assert current_names(saved) == {
+        "XGB_STANDALONE_TUNE": "never", "XGB_HYBRID_TUNE": "first", "LSTM_STANDALONE_LR": 0.1,
+        "LSTM_HYBRID_LR": 0.1, "N_BOOT": 1000}
+    c = settings(A1, XGB_STANDALONE_TUNE="never", XGB_HYBRID_TUNE="first")
+    assert "XGB_STANDALONE_TUNE" not in differences(c, start=saved)
+    assert differences(c, start=saved)["LSTM_HYBRID_LR"] == (0.1, 0.001)
 
 
 def test_differences_name_what_changed_and_not_how_the_run_is_called():
@@ -137,7 +183,7 @@ def test_differences_name_what_changed_and_not_how_the_run_is_called():
 # ---------------------------------------------------------------------------
 
 def test_model_names_groups_and_selection():
-    c = settings(A1, HYBRID_SPECS=[("GARCH", "normal", "features"), ("EGARCH", "t", "residual")])
+    c = settings(A1, XGB_HYBRID_SPECS=[("GARCH", "normal", "features"), ("EGARCH", "t", "residual")])
     names = model_names(c)
     groups = {n: group_of(n) for n in names}
     assert len(names) == 16 + 4 and set(groups.values()) <= set(GROUP_COLOURS)
@@ -152,8 +198,9 @@ def test_model_names_groups_and_selection():
 
 
 def test_the_settings_reach_the_models():
-    c = settings(A1, ML_N_LAGS=7, RANDOM_SEED=5, XGB_N_TRIALS=3, HYBRID_N_TRIALS=4, ASYM_ORDER=0,
-                 LSTM_TUNE="never", LSTM_HIDDEN_SIZE=8, LSTM_WINSOR_LIMITS=[0.02, 0.03])
+    c = settings(A1, ML_N_LAGS=7, RANDOM_SEED=5, ASYM_ORDER=0, XGB_STANDALONE_N_TRIALS=3,
+                 XGB_HYBRID_N_TRIALS=4, LSTM_STANDALONE_TUNE="never", LSTM_STANDALONE_HIDDEN_SIZE=8,
+                 LSTM_STANDALONE_WINSOR_LIMITS=[0.02, 0.03])
     measure = pd.Series([1.0], index=pd.PeriodIndex(["2020-01-01"], freq="D"))
     made = {n: make() for n, make in build_models(c, {"garman_klass_overnight": measure}).items() if make}
     assert (made["XGB-Standalone"].n_lags, made["XGB-Standalone"].n_trials) == (7, 3)
@@ -161,6 +208,20 @@ def test_the_settings_reach_the_models():
     for name in ("LSTM-Standalone", "LSTM-COMB"):
         m = made[name]
         assert (m.lookback, m.hidden_size, m.seed, m.winsor_limits) == (7, 8, 5, (0.02, 0.03))
+    # Each setting of the LSTM hybrids, changed on its own, reaches LSTM-COMB and nothing else.
+    other = dict(LOOKBACK=6, HIDDEN_SIZE=5, NUM_LAYERS=2, DROPOUT=0.3, LR=0.5, MAX_EPOCHS=4, PATIENCE=3,
+                 BATCH_SIZE=9, VAL_FRACTION=0.3, TUNE="never", N_TRIALS=2, WINSOR_LIMITS=(0.1, 0.1),
+                 SEARCH_SPACE={"lr": (0.1, 0.2)}, RETRANSFORM="none")
+    assert {f"LSTM_HYBRID_{n}" for n in other} == {
+        n for n in A1 if n.startswith("LSTM_HYBRID_") and n != "LSTM_HYBRID_SPECS"}
+    split = build_models(settings(A1, **{f"LSTM_HYBRID_{n}": v for n, v in other.items()}),
+                         {"garman_klass_overnight": measure})
+    plain = build_models(A1, {"garman_klass_overnight": measure})
+    for n, value in other.items():
+        attribute = n.lower()
+        assert getattr(split["LSTM-COMB"](), attribute) == value, n
+        assert (getattr(split["LSTM-Standalone"](), attribute)
+                == getattr(plain["LSTM-Standalone"](), attribute)), n
     assert made["EGARCH-T"].o == 0
     assert all(m.seed == m.final_seed == 5 for n, m in made.items() if n.startswith("XGB"))
     a1 = {n: make() for n, make in build_models(A1, {"garman_klass_overnight": measure}).items() if make}
@@ -168,7 +229,7 @@ def test_the_settings_reach_the_models():
 
 
 ML_MODELS = ["XGB-Standalone", "XGB-COMB", "LSTM-Standalone", "LSTM-COMB"]
-FAST = dict(XGB_N_TRIALS=3, HYBRID_N_TRIALS=3, LSTM_N_TRIALS=3, LSTM_MAX_EPOCHS=3)
+FAST = dict(XGB_STANDALONE_N_TRIALS=3, LSTM_STANDALONE_N_TRIALS=3, LSTM_STANDALONE_MAX_EPOCHS=3)
 
 
 def test_hyperparameters_are_searched_or_fixed_as_the_settings_say(small):
@@ -179,33 +240,36 @@ def test_hyperparameters_are_searched_or_fixed_as_the_settings_say(small):
         return run.table("hyperparameters")
 
     xgb = {"max_depth": (2, 3), "learning_rate": (0.1, 0.2)}
-    some = used(XGB_SEARCH_SPACE=xgb, HYBRID_SEARCH_SPACE=xgb, XGB_PARAMS={"n_estimators": 20},
-                HYBRID_PARAMS={"n_estimators": 30, "gamma": 0.5},
-                LSTM_SEARCH_SPACE={"hidden_size": [4, 6]}, LSTM_LR=0.02, LSTM_BATCH_SIZE=100)
+    some = used(XGB_STANDALONE_SEARCH_SPACE=xgb, XGB_STANDALONE_PARAMS={"n_estimators": 20},
+                XGB_HYBRID_PARAMS={"n_estimators": 30, "gamma": 0.5},
+                LSTM_STANDALONE_SEARCH_SPACE={"hidden_size": [4, 6]}, LSTM_STANDALONE_LR=0.02,
+                LSTM_STANDALONE_BATCH_SIZE=100, LSTM_HYBRID_SEARCH_SPACE={"hidden_size": [3, 5]})
     assert (some["n_searches"] == 1).all()
     for name, trees in (("XGB-Standalone", 20), ("XGB-COMB", 30)):
         row = some.loc[name]
         assert row["max_depth"] in (2, 3) and 0.1 <= row["learning_rate"] <= 0.2
         assert (row["n_estimators"], row["subsample"]) == (trees, 0.8)      # set, and the package's
     assert some.loc["XGB-COMB", "gamma"] == 0.5
-    for name in ("LSTM-Standalone", "LSTM-COMB"):
+    for name, sizes in (("LSTM-Standalone", (4, 6)), ("LSTM-COMB", (3, 5))):
         row = some.loc[name]
-        assert row["hidden_size"] in (4, 6)
+        assert row["hidden_size"] in sizes
         assert (row["lr"], row["batch_size"], row["num_layers"]) == (0.02, 100, 1)
 
-    none = used(XGB_TUNE="never", HYBRID_TUNE="never", LSTM_TUNE="never",
-                XGB_PARAMS={"max_depth": 6, "n_estimators": 15}, LSTM_HIDDEN_SIZE=5, LSTM_NUM_LAYERS=2)
+    none = used(XGB_STANDALONE_TUNE="never", LSTM_STANDALONE_TUNE="never", XGB_HYBRID_PARAMS=None,
+                XGB_STANDALONE_PARAMS={"max_depth": 6, "n_estimators": 15},
+                LSTM_STANDALONE_HIDDEN_SIZE=5, LSTM_STANDALONE_NUM_LAYERS=2, LSTM_HYBRID_HIDDEN_SIZE=7)
     assert (none["n_searches"].fillna(0) == 0).all()
     assert tuple(none.loc["XGB-Standalone", ["max_depth", "n_estimators", "learning_rate"]]) == (6, 15, 0.05)
     assert tuple(none.loc["XGB-COMB", ["max_depth", "n_estimators"]]) == (4, 200)
-    assert tuple(none.loc["LSTM-COMB", ["hidden_size", "num_layers", "lr"]]) == (5, 2, 0.001)
+    assert tuple(none.loc["LSTM-Standalone", ["hidden_size", "num_layers", "lr"]]) == (5, 2, 0.001)
+    assert tuple(none.loc["LSTM-COMB", ["hidden_size", "num_layers", "lr"]]) == (7, 2, 0.001)
 
 
 def test_one_seed_decides_everything_random(small):
     """The same seed repeats a run exactly; another one reaches every random part."""
     def run(**changes):
         return run_experiment(settings(
-            small, TEST_END="2022-08-05", HYBRID_SPECS=[("GARCH", "t", "residual")],
+            small, TEST_END="2022-08-05", XGB_HYBRID_SPECS=[("GARCH", "t", "residual")],
             MODELS=["GARCH-NORMAL", "GARCH-T", *ML_MODELS, "XGB-GARCH-T-resid", "LSTM-GARCH-T-resid"],
             **FAST, **changes), save=False, verbose=False)
 
@@ -223,7 +287,7 @@ def test_one_seed_decides_everything_random(small):
 
 def test_the_overview_has_a_row_per_version_of_a_model():
     brent = settings(A1, TICKER="BZ=F", RUN_LABEL="main")
-    fewer = settings(A1, TICKER="NG=F", RUN_LABEL="fewer", XGB_TUNE="never",
+    fewer = settings(A1, TICKER="NG=F", RUN_LABEL="fewer", XGB_STANDALONE_TUNE="never",
                      GARCH_SPECS=[s for s in A1["GARCH_SPECS"] if s != ("FIGARCH", "t")])
     alone = describe_models(brent)
     assert list(alone.index) == model_names(brent) and (alone["Brent, main"] == "✓").all()
@@ -239,8 +303,9 @@ def test_the_overview_has_a_row_per_version_of_a_model():
     assert set(changed) == {"XGB-Standalone", "GARCH-EW", "XGB-COMB", "LSTM-COMB"}
     assert list(both.loc["XGB-Standalone", "tuning"]) == ["once, 50 trials", "none"]
     own = describe_models(settings(
-        A1, TICKER="BZ=F", XGB_SEARCH_SPACE={"max_depth": (2, 4)}, XGB_PARAMS={"gamma": 0.1},
-        LSTM_TUNE="never", LSTM_HIDDEN_SIZE=64))
+        A1, TICKER="BZ=F", XGB_STANDALONE_SEARCH_SPACE={"max_depth": (2, 4)},
+        XGB_STANDALONE_PARAMS={"gamma": 0.1},
+        LSTM_STANDALONE_TUNE="never", LSTM_STANDALONE_HIDDEN_SIZE=64))
     assert own.loc["XGB-Standalone", "tuning"] == (
         "once, 50 trials; searches max_depth 2 to 4; fixed gamma 0.1")
     assert own.loc["LSTM-COMB", "tuning"] == "none; fixed hidden_size 64"
@@ -359,8 +424,8 @@ def test_the_notebook_view_shows_each_model_and_folds_when_finished(small):
 
 def test_a_separate_training_target_reaches_only_the_ml_models(small):
     def run(**changes):
-        c = settings(small, TEST_END="2022-07-15", XGB_TUNE="never", HYBRID_TUNE="never",
-                     HYBRID_SPECS=[("GARCH", "t", "features")], LSTM_HYBRID_SPECS=[],
+        c = settings(small, TEST_END="2022-07-15", XGB_STANDALONE_TUNE="never",
+                     XGB_HYBRID_SPECS=[("GARCH", "t", "features")], LSTM_HYBRID_SPECS=[],
                      MODELS=["GARCH-T", "RealGARCH-garman_klass_overnight", "XGB-Standalone",
                              "XGB-GARCH-T-feat", "XGB-COMB"], **changes)
         prices, _ = load_ohlc(c["TICKER"], c["FULL_DATA_START"], c["FULL_DATA_END"],

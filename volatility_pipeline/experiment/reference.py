@@ -13,7 +13,7 @@ their models, in XGB_HYPERPARAMETERS and LSTM_HYPERPARAMETERS. tests/test_manual
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from numbers import Integral, Real
 from pathlib import Path
@@ -139,21 +139,6 @@ _PARAMS = dict(
 _XGB_SPACE = dict(
     kind='a dict with the lowest and the highest value to try, e.g. {"max_depth": (2, 4)}',
     problem=lambda v: space_problem(v, XGB_HYPERPARAMETERS), entries=_PARAMS["entries"])
-_LSTM_SPACE = dict(
-    kind='a dict with the values to try, e.g. {"hidden_size": [16, 32], "lr": (0.001, 0.01)}',
-    problem=lambda v: space_problem(v, LSTM_HYPERPARAMETERS),
-    entries={name: f"{'A list of the values to try' if h.choices else 'The lowest and the highest value'}"
-                   f", each one {h.possible}. Without a search: LSTM_{name.upper()}."
-             for name, h in LSTM_HYPERPARAMETERS.items()})
-
-
-def _lstm_value(name: str) -> Setting:
-    """The fixed value of one hyperparameter of the LSTM models."""
-    h = LSTM_HYPERPARAMETERS[name]
-    return Setting(h.what, kind=h.possible, valid=h.accepts, fixes="LSTM", hyperparameter=name,
-                   related=("LSTM_TUNE", "LSTM_SEARCH_SPACE"))
-
-
 _DATE = dict(kind='a date written as "2026-06-30"', valid=_is_date)
 _PROCESSES = dict(kind="a whole number from 1, or -1 for one per core",
                   valid=lambda v: v == -1 or _whole(1)["valid"](v))
@@ -201,6 +186,111 @@ _TUNING = _options(TUNE_MODES, {
 _ONE_AT_A_TIME = {1: "One after another. With more, the order in which they finish would change the "
                      "result from run to run."}
 _YES_NO = {True: "Yes.", False: "No."}
+_RETRANSFORM = {"smearing": "With Duan's correction, so the forecast is right on average.",
+                "none": "Without it. The forecasts are far too low; only to show the effect."}
+
+
+# ---------------------------------------------------------------------------
+# The same settings for the standalone models and for the hybrids
+# ---------------------------------------------------------------------------
+
+def _group(g: str, entries: Mapping[str, Setting]) -> dict[str, Setting]:
+    """
+    `entries` under their full names. `g` is the start of a name, e.g. XGB_HYBRID. What to
+    know before changing a setting is written once, at the standalone model.
+    """
+    family, kind = g.split("_")
+    return {f"{g}_{name}": s if kind == "STANDALONE" or not s.more else
+            replace(s, more=f"Works as {family}_STANDALONE_{name}.") for name, s in entries.items()}
+
+
+def _tune(g: str, models: str, *values: str) -> Setting:
+    other = g.replace("XGB", "LSTM") if g.startswith("XGB") else g.replace("LSTM", "XGB")
+    return Setting(
+        f"When the hyperparameters of {models} are searched.",
+        "Use the same for XGB and LSTM; otherwise the comparison favours the one that is tuned more.",
+        options=_TUNING, related=(f"{g}_SEARCH_SPACE", f"{g}_N_TRIALS", *values, f"{other}_TUNE"))
+
+
+def _xgb(g: str, models: str) -> dict[str, Setting]:
+    """The settings of a group of XGB models."""
+    return _group(g, {
+        "N_LAGS": Setting(
+            f"The number of past days that go into {models}.",
+            "Set it only to give these models other information than the rest.", **_whole(1)),
+        "USE_RETURNS": Setting(
+            f"Whether the returns go into {models} next to the squared returns.",
+            "Without them the model cannot tell a gain from a loss.", options=_YES_NO),
+        "TUNE": _tune(g, models, f"{g}_PARAMS"),
+        "N_TRIALS": Setting(
+            f"How many combinations a search for {models} tries.",
+            f'Not used with {g}_TUNE="never".', related=(f"{g}_SEARCH_SPACE",), **_whole(1)),
+        "OPTUNA_JOBS": Setting(
+            f"How many combinations of a search for {models} are tried at the same time.",
+            "The models already run side by side, see PARALLEL_JOBS.", options=_ONE_AT_A_TIME),
+        "SEARCH_SPACE": Setting(
+            f"Which hyperparameters of {models} are searched, and between which values.",
+            "This is the whole list: a hyperparameter that is not in it is not searched and keeps "
+            f"its value from {g}_PARAMS. To change one range and keep the rest, write "
+            f'{{**A1["{g}_SEARCH_SPACE"], "max_depth": (2, 4)}}. Not used with {g}_TUNE="never".',
+            related=(f"{g}_TUNE", f"{g}_PARAMS"), **_XGB_SPACE),
+        "PARAMS": Setting(
+            f"The values of hyperparameters of {models} that are not searched.",
+            "What you leave out keeps the package's value, see the table. Any other parameter of "
+            "XGBoost's XGBRegressor is possible too.",
+            none="The package's values for all of them.", fixes=g,
+            related=(f"{g}_TUNE", f"{g}_SEARCH_SPACE"), **_PARAMS),
+    })
+
+
+def _lstm(g: str, models: str) -> dict[str, Setting]:
+    """The settings of a group of LSTM models."""
+    values = {name.upper(): Setting(h.what, kind=h.possible, valid=h.accepts, fixes=g,
+                                    hyperparameter=name, related=(f"{g}_TUNE", f"{g}_SEARCH_SPACE"))
+              for name, h in LSTM_HYPERPARAMETERS.items()}
+    return _group(g, {
+        "LOOKBACK": Setting(
+            f"The number of past days that go into {models}.",
+            "Set it only to give these models other information than the rest.", **_whole(1)),
+        "TUNE": _tune(g, models, *(f"{g}_{name}" for name in values)),
+        "N_TRIALS": Setting(
+            f"How many combinations a search for {models} tries.",
+            f'Every trial trains a whole network. Not used with {g}_TUNE="never".',
+            related=(f"{g}_SEARCH_SPACE",), **_whole(1)),
+        "SEARCH_SPACE": Setting(
+            f"Which hyperparameters of {models} are searched, and which values are tried.",
+            "This is the whole list: a hyperparameter that is not in it is not searched and keeps "
+            "the value of its own setting. To change one entry and keep the rest, write "
+            f'{{**A1["{g}_SEARCH_SPACE"], "hidden_size": [8, 16]}}. Not used with {g}_TUNE="never".',
+            kind='a dict with the values to try, e.g. {"hidden_size": [16, 32], "lr": (0.001, 0.01)}',
+            problem=lambda v: space_problem(v, LSTM_HYPERPARAMETERS),
+            entries={name: f"{'A list of the values to try' if h.choices else 'The lowest and the highest value'}"
+                           f", each one {h.possible}. Without a search: {g}_{name.upper()}."
+                     for name, h in LSTM_HYPERPARAMETERS.items()},
+            related=(f"{g}_TUNE", *(f"{g}_{name}" for name in values))),
+        **values,
+        "MAX_EPOCHS": Setting(
+            "The most passes through the training data.",
+            f"Training usually stops earlier, see {g}_PATIENCE. Never tuned.",
+            related=(f"{g}_PATIENCE",), **_whole(1)),
+        "PATIENCE": Setting(
+            "Training stops after this many passes without improvement on the validation days.",
+            "Never tuned.", related=(f"{g}_MAX_EPOCHS", f"{g}_VAL_FRACTION"), **_whole(1)),
+        "VAL_FRACTION": Setting(
+            "The share of the training days kept apart to decide when training stops.",
+            "Always the most recent ones. Never tuned.", related=(f"{g}_PATIENCE",), **_share()),
+        "WINSOR_LIMITS": Setting(
+            "The share of extreme inputs that is cut, as (lowest, highest).",
+            "(0.01, 0.01) limits the lowest and the highest 1% of the returns and squared returns "
+            "the network sees; (0, 0) cuts nothing. What it learns to forecast is not cut.",
+            kind="two numbers from 0 to below 0.5",
+            valid=lambda v: isinstance(v, tuple) and len(v) == 2
+            and all(_is_number(x) and 0 <= x < 0.5 for x in v)),
+        "RETRANSFORM": Setting(
+            "How the network's output, a logarithm, becomes a variance.",
+            'Hybrids in "residual" mode do not use logarithms and are not affected.',
+            options=_RETRANSFORM),
+    })
 
 
 # ---------------------------------------------------------------------------
@@ -343,131 +433,28 @@ TOPICS: Mapping[str, Mapping[str, Setting]] = {
             "The combiners: one XGB or LSTM that gets the forecasts of all GARCH models.",
             "XGB-COMB uses the HYBRID_ settings, LSTM-COMB the LSTM_ settings. An empty list runs none.",
             options={"xgb": "XGB-COMB.", "lstm": "LSTM-COMB."}, many=True,
-            related=("COMBINER_GARCH_SPECS", "HYBRID_SPECS")),
+            related=("COMBINER_GARCH_SPECS", "XGB_HYBRID_SPECS")),
         "COMBINER_GARCH_SPECS": Setting(
             "The GARCH models that go into the combiners and into GARCH-EW.",
             "Set it to use fewer of them there than are reported on their own.",
             parts=_GARCH_MODELS, related=("GARCH_SPECS", "COMBINER_MODELS", "GARCH_EW")),
-        "HYBRID_SPECS": Setting(
+        "XGB_HYBRID_SPECS": Setting(
             "Hybrids of XGB and one GARCH model, each as (family, errors, mode).",
             "Unlike the combiners, each one uses a single GARCH model. An empty list runs none.",
-            parts=_HYBRIDS, related=("LSTM_HYBRID_SPECS", "COMBINER_MODELS", "HYBRID_TUNE")),
+            parts=_HYBRIDS, related=("LSTM_HYBRID_SPECS", "COMBINER_MODELS", "XGB_HYBRID_TUNE")),
         "LSTM_HYBRID_SPECS": Setting(
             "Hybrids of LSTM and one GARCH model, each as (family, errors, mode).",
-            "With only HYBRID_SPECS set, every XGB hybrid also gets its LSTM version. Write "
+            "With only XGB_HYBRID_SPECS set, every XGB hybrid also gets its LSTM version. Write "
             "LSTM_HYBRID_SPECS=[] to have the XGB ones alone.",
-            parts=_HYBRIDS, related=("HYBRID_SPECS",)),
+            parts=_HYBRIDS, related=("XGB_HYBRID_SPECS",)),
     },
-    "Machine learning: inputs and XGB": {
+    "Machine learning: all models": {
         "ML_N_LAGS": Setting(
             "How many past days XGB, LSTM, the hybrids and the combiners see.",
             "For each of these days they get the return and the squared return. It is never tuned, "
-            "so that XGB and LSTM are compared on the same information.",
-            related=("XGB_N_LAGS", "HYBRID_N_LAGS", "LSTM_LOOKBACK"), **_whole(1)),
-        "XGB_N_LAGS": Setting(
-            "How many past days XGB-Standalone sees.",
-            "Set it only to give this model other information than the rest.", **_whole(1)),
-        "XGB_USE_RETURNS": Setting(
-            "Whether XGB-Standalone sees the returns next to the squared returns.",
-            "Without them it cannot tell a gain from a loss.", options=_YES_NO),
-        "XGB_TUNE": Setting(
-            "When the hyperparameters of XGB-Standalone are searched.",
-            "Use the same cadence for XGB, the hybrids and LSTM; otherwise the comparison favours "
-            "the one that is tuned more.",
-            options=_TUNING,
-            related=("XGB_SEARCH_SPACE", "XGB_N_TRIALS", "XGB_PARAMS", "HYBRID_TUNE", "LSTM_TUNE")),
-        "XGB_N_TRIALS": Setting(
-            "How many combinations a search for XGB-Standalone tries.",
-            'Not used with XGB_TUNE="never".', related=("XGB_SEARCH_SPACE",), **_whole(1)),
-        "XGB_OPTUNA_JOBS": Setting(
-            "How many combinations of a search for XGB-Standalone are tried at the same time.",
-            "The models already run side by side, see PARALLEL_JOBS.", options=_ONE_AT_A_TIME),
-        "XGB_SEARCH_SPACE": Setting(
-            "Which hyperparameters of XGB-Standalone are searched, and between which values.",
-            "This is the whole list: a hyperparameter that is not in it is not searched and keeps "
-            'its value from XGB_PARAMS. To change one range and keep the rest, write '
-            '{**A1["XGB_SEARCH_SPACE"], "max_depth": (2, 4)}. Not used with XGB_TUNE="never".',
-            related=("XGB_TUNE", "XGB_PARAMS", "HYBRID_SEARCH_SPACE"), **_XGB_SPACE),
-        "XGB_PARAMS": Setting(
-            "The values of hyperparameters of XGB-Standalone that are not searched.",
-            "What you leave out keeps the package's value, see the table. Any other parameter of "
-            "XGBoost's XGBRegressor is possible too.",
-            none="The package's values for all of them.", fixes="XGB",
-            related=("XGB_TUNE", "XGB_SEARCH_SPACE", "HYBRID_PARAMS"), **_PARAMS),
-        "HYBRID_N_LAGS": Setting(
-            "How many past days XGB-COMB and the XGB hybrids see.",
-            "Set it only to give these models other information than the rest.", **_whole(1)),
-        "HYBRID_USE_RETURNS": Setting(
-            "Whether XGB-COMB and the XGB hybrids see the returns next to the squared returns.",
-            options=_YES_NO),
-        "HYBRID_TUNE": Setting(
-            "When the hyperparameters of XGB-COMB and the XGB hybrids are searched.",
-            options=_TUNING,
-            related=("HYBRID_SEARCH_SPACE", "HYBRID_N_TRIALS", "HYBRID_PARAMS", "XGB_TUNE", "LSTM_TUNE")),
-        "HYBRID_N_TRIALS": Setting(
-            "How many combinations a search for XGB-COMB and each XGB hybrid tries.",
-            'Not used with HYBRID_TUNE="never".', related=("HYBRID_SEARCH_SPACE",), **_whole(1)),
-        "HYBRID_OPTUNA_JOBS": Setting(
-            "How many combinations of such a search are tried at the same time.",
-            options=_ONE_AT_A_TIME),
-        "HYBRID_SEARCH_SPACE": Setting(
-            "Which hyperparameters of XGB-COMB and the XGB hybrids are searched, and between which "
-            "values.", "Works as XGB_SEARCH_SPACE, with HYBRID_PARAMS for the rest.",
-            related=("HYBRID_TUNE", "HYBRID_PARAMS", "XGB_SEARCH_SPACE"), **_XGB_SPACE),
-        "HYBRID_PARAMS": Setting(
-            "The values of hyperparameters of XGB-COMB and the XGB hybrids that are not searched.",
-            "Works as XGB_PARAMS.", none="The package's values for all of them.", fixes="HYBRID",
-            related=("HYBRID_TUNE", "HYBRID_SEARCH_SPACE", "XGB_PARAMS"), **_PARAMS),
-    },
-    "Machine learning: LSTM": {
-        "LSTM_LOOKBACK": Setting(
-            "How many past days the LSTM models see.",
-            "Set it only to give LSTM other information than XGB.", **_whole(1)),
-        "LSTM_TUNE": Setting(
-            "When the hyperparameters of the LSTM models are searched.",
-            "Without a search, the network is the one you describe with LSTM_HIDDEN_SIZE, "
-            "LSTM_NUM_LAYERS, LSTM_DROPOUT, LSTM_LR and LSTM_BATCH_SIZE.",
-            options=_TUNING, related=("LSTM_SEARCH_SPACE", "LSTM_N_TRIALS", "XGB_TUNE", "HYBRID_TUNE")),
-        "LSTM_N_TRIALS": Setting(
-            "How many combinations a search for an LSTM model tries.",
-            'Every trial trains a whole network. Not used with LSTM_TUNE="never".',
-            related=("LSTM_SEARCH_SPACE",), **_whole(1)),
-        "LSTM_SEARCH_SPACE": Setting(
-            "Which hyperparameters of the LSTM models are searched, and which values are tried.",
-            "This is the whole list: a hyperparameter that is not in it is not searched and keeps "
-            "the value of its own setting. To change one entry and keep the rest, write "
-            '{**A1["LSTM_SEARCH_SPACE"], "hidden_size": [8, 16]}. Not used with LSTM_TUNE="never".',
-            related=("LSTM_TUNE", "LSTM_HIDDEN_SIZE", "LSTM_NUM_LAYERS", "LSTM_DROPOUT", "LSTM_LR",
-                     "LSTM_BATCH_SIZE"), **_LSTM_SPACE),
-        "LSTM_HIDDEN_SIZE": _lstm_value("hidden_size"),
-        "LSTM_NUM_LAYERS": _lstm_value("num_layers"),
-        "LSTM_DROPOUT": _lstm_value("dropout"),
-        "LSTM_LR": _lstm_value("lr"),
-        "LSTM_BATCH_SIZE": _lstm_value("batch_size"),
-        "LSTM_MAX_EPOCHS": Setting(
-            "The most passes through the training data.",
-            "Training usually stops earlier, see LSTM_PATIENCE. Never tuned.",
-            related=("LSTM_PATIENCE",), **_whole(1)),
-        "LSTM_PATIENCE": Setting(
-            "Training stops after this many passes without improvement on the validation days.",
-            "Never tuned.", related=("LSTM_MAX_EPOCHS", "LSTM_VAL_FRACTION"), **_whole(1)),
-        "LSTM_VAL_FRACTION": Setting(
-            "The share of the training days kept apart to decide when training stops.",
-            "Always the most recent ones. Never tuned.", related=("LSTM_PATIENCE",), **_share()),
-        "LSTM_WINSOR_LIMITS": Setting(
-            "The share of extreme inputs that is cut, as (lowest, highest).",
-            "(0.01, 0.01) limits the lowest and the highest 1% of the returns and squared returns "
-            "the network sees; (0, 0) cuts nothing. What it learns to forecast is not cut.",
-            kind="two numbers from 0 to below 0.5",
-            valid=lambda v: isinstance(v, tuple) and len(v) == 2
-            and all(_is_number(x) and 0 <= x < 0.5 for x in v)),
-        "LSTM_RETRANSFORM": Setting(
-            "How the network's output, a logarithm, becomes a variance.",
-            'Hybrids in "residual" mode do not use logarithms and are not affected.',
-            options={"smearing": "With Duan's correction, so the forecast is right on average.",
-                     "none": "Without it. The forecasts are far too low; only to show the effect."}),
+            "so that XGB and LSTM are compared on the same information.", **_whole(1)),
         "LSTM_DEVICE": Setting(
-            "Where the networks are computed.",
+            "Where the networks of all LSTM models are computed.",
             "The device changes the numbers slightly, so use one for all runs you compare.",
             options={"cpu": "The processor. A repeated run gives identical numbers.",
                      "mps": "The graphics unit of a Mac. Identical repetition is not guaranteed.",
@@ -475,6 +462,12 @@ TOPICS: Mapping[str, Mapping[str, Setting]] = {
             none="A graphics unit if there is one, otherwise the processor: another computer can "
                  "give other numbers."),
     },
+    "Machine learning: XGB-Standalone": _xgb("XGB_STANDALONE", "XGB-Standalone"),
+    "Machine learning: XGB-COMB and XGB hybrids": _xgb(
+        "XGB_HYBRID", "XGB-COMB and the XGB hybrids"),
+    "Machine learning: LSTM-Standalone": _lstm("LSTM_STANDALONE", "LSTM-Standalone"),
+    "Machine learning: LSTM-COMB and LSTM hybrids": _lstm(
+        "LSTM_HYBRID", "LSTM-COMB and the LSTM hybrids"),
     "Tests and tables": {
         "TEST_LOSS": Setting(
             "The loss that the Diebold-Mariano test and the MCS compare models on.",

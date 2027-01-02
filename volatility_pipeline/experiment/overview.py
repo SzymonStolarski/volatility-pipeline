@@ -35,16 +35,16 @@ def _range(name: str, values) -> str:
 
 def _tuning(c, prefix: str) -> str:
     """How the hyperparameters are set; ranges and values only where they are not A1's."""
-    trials, space = c[f"{prefix}_N_TRIALS"], c[f"{prefix}_SEARCH_SPACE"]
+    trials = c[f"{prefix}_N_TRIALS"]
     text = {"never": "none", "first": f"once, {trials} trials",
             "always": f"every time, {trials} trials"}[c[f"{prefix}_TUNE"]]
-    if c[f"{prefix}_TUNE"] != "never" and space != A1[f"{prefix}_SEARCH_SPACE"]:
-        text += "; searches " + ", ".join(
-            f"{h} {_range(h, values)}"
-            for h, values in space.items())
-    fixed = (c[f"{prefix}_PARAMS"] or {}) if prefix != "LSTM" else {
-        h: c[f"LSTM_{h.upper()}"] for h in LSTM_HYPERPARAMETERS
-        if c[f"LSTM_{h.upper()}"] != A1[f"LSTM_{h.upper()}"]}
+    space = {} if c[f"{prefix}_TUNE"] == "never" else c[f"{prefix}_SEARCH_SPACE"]
+    if space and space != A1[f"{prefix}_SEARCH_SPACE"]:
+        text += "; searches " + ", ".join(f"{h} {_range(h, values)}" for h, values in space.items())
+    fixed = (c[f"{prefix}_PARAMS"] or {}) if prefix.startswith("XGB") else {
+        h: c[f"{prefix}_{h.upper()}"] for h in LSTM_HYPERPARAMETERS
+        if c[f"{prefix}_{h.upper()}"] != A1[f"{prefix}_{h.upper()}"]}
+    fixed = {h: value for h, value in fixed.items() if h not in space}
     if fixed:
         text += "; fixed " + ", ".join(f"{h} {value}" for h, value in fixed.items())
     return text
@@ -63,8 +63,8 @@ def _description(c, name: str) -> dict:
         out["inputs"] = "mean of " + _garch_inputs(c)
     elif "XGB" in group or "LSTM" in group:
         lstm = "LSTM" in group
-        prefix = "LSTM" if lstm else "XGB" if group == "Standalone XGB" else "HYBRID"
-        lags = c["LSTM_LOOKBACK"] if lstm else c[f"{prefix}_N_LAGS"]
+        prefix = ("LSTM" if lstm else "XGB") + ("_STANDALONE" if "Standalone" in group else "_HYBRID")
+        lags = c[f"{prefix}_LOOKBACK" if lstm else f"{prefix}_N_LAGS"]
         out["inputs"] = f"{lags} days of returns and their squares"
         if "Combiner" in group:
             out["inputs"] += " + " + _garch_inputs(c)

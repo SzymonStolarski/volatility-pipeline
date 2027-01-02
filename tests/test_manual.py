@@ -80,10 +80,10 @@ def test_the_examples_in_the_manual_work(manual, monkeypatch, capsys):
         assert f"**{block}" in template
         made[block] = settings(A1, **namespace[block])
     assert made["standard_search"] == settings(A1)
-    for group in ("XGB", "HYBRID", "LSTM"):
+    for group in ("XGB_STANDALONE", "XGB_HYBRID", "LSTM_STANDALONE", "LSTM_HYBRID"):
         assert made["own_search"][f"{group}_SEARCH_SPACE"] != A1[f"{group}_SEARCH_SPACE"]
         assert made["no_search"][f"{group}_TUNE"] == "never"
-    assert list(made["no_search"]["XGB_PARAMS"]) == list(A1["XGB_SEARCH_SPACE"])
+    assert list(made["no_search"]["XGB_STANDALONE_PARAMS"]) == list(A1["XGB_STANDALONE_SEARCH_SPACE"])
 
 
 def test_explain_shows_one_setting(capsys):
@@ -94,15 +94,18 @@ def test_explain_shows_one_setting(capsys):
     assert "In this scenario" not in text
     explain("VARIANCE_PROXY", settings(A1, VARIANCE_PROXY="squared"))
     assert 'In this scenario:  "squared"' in capsys.readouterr().out
-    explain("LSTM_LOOKBACK")
+    explain("LSTM_STANDALONE_LOOKBACK")
     assert "the value of ML_N_LAGS" in capsys.readouterr().out
+    explain("ML_N_LAGS")                                # also those that follow a follower
+    text = " ".join(capsys.readouterr().out.split())
+    assert "Also changes, unless set themselves: XGB_STANDALONE_N_LAGS, XGB_HYBRID_N_LAGS," in text
     explain("WINDOW_SIZE")
     assert 'only with WINDOW_TYPE = "sliding"' in capsys.readouterr().out
-    explain("LSTM_HIDDEN_SIZE")
-    assert 'Used when LSTM_TUNE is "never"' in capsys.readouterr().out
-    explain("XGB_SEARCH_SPACE")
+    explain("LSTM_STANDALONE_HIDDEN_SIZE")
+    assert 'Used when LSTM_STANDALONE_TUNE is "never"' in capsys.readouterr().out
+    explain("XGB_STANDALONE_SEARCH_SPACE")
     text = capsys.readouterr().out
-    assert all(f"\n    {name} " in text for name in A1["XGB_SEARCH_SPACE"])
+    assert all(f"\n    {name} " in text for name in A1["XGB_STANDALONE_SEARCH_SPACE"])
 
 
 def test_explain_lists_and_searches(capsys):
@@ -114,7 +117,8 @@ def test_explain_lists_and_searches(capsys):
     assert "ROLL_HANDLING" in text and "DM_ALPHA" not in text
     explain(c=settings(A1, ML_N_LAGS=20))
     marked = re.findall(r"^\* ([A-Z_]+) ", capsys.readouterr().out, flags=re.M)
-    assert marked == ["ML_N_LAGS", "XGB_N_LAGS", "HYBRID_N_LAGS", "LSTM_LOOKBACK"]
+    assert marked == ["ML_N_LAGS", "XGB_STANDALONE_N_LAGS", "XGB_HYBRID_N_LAGS",
+                      "LSTM_STANDALONE_LOOKBACK", "LSTM_HYBRID_LOOKBACK"]
     with pytest.raises(ValueError, match="Did you mean VARIANCE_PROXY"):
         explain("VARIANCE_PROXI")
 

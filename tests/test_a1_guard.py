@@ -27,7 +27,7 @@ from volatility_pipeline.data import repo_root
 from volatility_pipeline.evaluation import load_run, run_provenance
 from volatility_pipeline.evaluation.export import _plain_frame
 from volatility_pipeline.experiment import A1, forecast, model_names, settings
-from volatility_pipeline.experiment.settings import _plain
+from volatility_pipeline.experiment.settings import _plain, current_names
 from volatility_pipeline.experiment.tables import data_tables, forecast_tables, insample_tables
 
 pytestmark = pytest.mark.a1_guard
@@ -153,13 +153,18 @@ def _fail_if(problems: list[str], run):
 
 
 def test_settings(any_run):
-    """Every setting that is both in the package and in the run record has the same value."""
+    """Every setting of the run has the same value in the package, whatever its name is now."""
     run = _load(any_run)
-    now = _settings(any_run)
+    now, then = _settings(any_run), current_names(run.config)
+    # Settings of A1_main.ipynb that the package does not have: where and how the run was
+    # saved and computed, or another name for a value it has.
+    only_then = {"ALPHA_DIST", "EXPORT_DIR", "EXPORT_RESULTS", "LSTM_PARALLEL_JOBS", "TRAIN_START"}
     where = {"EXPORT_ROOT"}                               # the folder is not a result
-    _fail_if([f"{name} is {now[name]!r}, the run had {_plain(value)!r}"
-              for name, value in run.config.items()
-              if name in now and name not in where and _plain(value) != now[name]], run)
+    _fail_if([f"{name} is not in the package any more; if it was renamed, add it to RENAMED in "
+              f"settings.py" for name in sorted(set(then) - set(now) - only_then)]
+             + [f"{name} is {now[name]!r}, the run had {_plain(value)!r}"
+                for name, value in then.items()
+                if name in now and name not in where and _plain(value) != now[name]], run)
 
 
 def test_data_and_tests(any_run):
