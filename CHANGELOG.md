@@ -5,6 +5,14 @@ commit, what changed, and why. The last section states which experiment folders
 these changes invalidate or supersede; `experiments/README.md` keeps the status
 of every folder.
 
+## January 2027 — settings manual (no result changes)
+
+- `SETTINGS.md`: how to set up a new scenario, and every setting with its options. Its
+  reference part and `explain()` are made from `volatility_pipeline/experiment/reference.py`.
+- `settings()` also refuses numbers and dates that cannot work, GARCH models that do not exist,
+  values that would be ignored (`XGB_PARAMS` with tuning on), and a test period that is longer
+  than the prices.
+
 ## December 2026 — runs from settings (no result changes)
 
 - `volatility_pipeline/experiment/`: article A1's settings (`A1`), and `run_experiment`,

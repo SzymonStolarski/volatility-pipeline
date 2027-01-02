@@ -52,14 +52,32 @@ def test_a1_cannot_be_changed():
     ({"ROLL_HANDLING": "dropped"}, "ROLL_HANDLING is 'dropped'"),
     ({"VARIANCE_PROXY": "yang_zhang"}, "VARIANCE_PROXY is"),
     ({"TEST_LOSS": "QLIKE"}, "TEST_LOSS is"),
-    ({"COMBINER_MODELS": "xgb"}, "it is a list"),
-    ({"COMBINER_MODELS": None}, "it is a list"),
+    ({"COMBINER_MODELS": "xgb"}, "must be a list"),
+    ({"COMBINER_MODELS": None}, "must be a list"),
     ({"MODELS": "GARCH-T"}, "list of names"),
     ({"HYBRID_SPECS": [("GARCH", "t", "feature")]}, "an entry looks like"),
     ({"HYBRID_SPECS": [("GARCH", "t")]}, "an entry looks like"),
     ({"WINDOW_SIZE": 750}, "no effect"),
     ({"TEST_START": "2022-01-03"}, "must come after"),
     ({"TICKER": "XX=F"}, "no contract-roll rule"),
+    ({"GARCH_SPECS": [("TGARCH", "t")]}, "an entry looks like"),
+    ({"GARCH_SPECS": ("GARCH", "t")}, "an entry looks like"),
+    ({"REFIT_EVERY": 0}, "whole number from 1"),
+    ({"REFIT_EVERY": 2.5}, "whole number from 1"),
+    ({"N_AHEAD": 5}, "N_AHEAD is 5"),
+    ({"PROXY_FLOOR_Q": 5}, "between 0 and 1"),
+    ({"PARALLEL_JOBS": 0}, "-1 for one per core"),
+    ({"MCS_BLOCK_SIZE": "root"}, "MCS_BLOCK_SIZE is 'root'"),
+    ({"TEST_END": "31.12.2025"}, "a date written as"),
+    ({"TEST_END": "2026-12-31"}, "prices end before 2026-06-30"),
+    ({"FULL_DATA_START": "2023-01-01"}, "before the data start"),
+    # Without these errors, the value would be ignored without a word
+    ({"XGB_PARAMS": {"max_depth": 3}}, "no effect without XGB_TUNE='never'"),
+    ({"LSTM_HIDDEN_SIZE": 64}, "no effect without LSTM_TUNE='never'"),
+    # ... and these would stop a run after all its forecasts
+    ({"GARCH_SPECS": [("GARCH", "t")]}, "at least two"),
+    ({"COMBINER_GARCH_SPECS": [("GARCH", "t"), ("GARCH", "ged")]}, "are not there"),
+    ({"GARCH_SPECS": [], "GARCH_EW": False}, "no GARCH model to combine"),
 ])
 def test_a_wrong_setting_is_an_error(change, message):
     with pytest.raises(ValueError, match=message):
@@ -67,7 +85,8 @@ def test_a_wrong_setting_is_an_error(change, message):
 
 
 def test_settings_that_follow_another_one():
-    c = settings(A1, ML_N_LAGS=20, PROXY_FLOOR_Q=None, GARCH_SPECS=[("GARCH", "t")])
+    c = settings(A1, ML_N_LAGS=20, PROXY_FLOOR_Q=None, GARCH_SPECS=[("GARCH", "t")],
+                 GARCH_EW=False)
     assert (c["XGB_N_LAGS"], c["HYBRID_N_LAGS"], c["LSTM_LOOKBACK"]) == (20, 20, 20)
     assert (c["ML_TARGET_FLOOR_Q"], c["REALGARCH_FLOOR_Q"]) == (0.01, 0.001)
     assert c["COMBINER_GARCH_SPECS"] == (("GARCH", "t"),)
@@ -107,7 +126,7 @@ def test_model_names_groups_and_selection():
 
 def test_the_settings_reach_the_models():
     c = settings(A1, ML_N_LAGS=7, RANDOM_SEED=5, XGB_N_TRIALS=3, HYBRID_N_TRIALS=4, ASYM_ORDER=0,
-                 LSTM_HIDDEN_SIZE=8, LSTM_WINSOR_LIMITS=[0.02, 0.03])
+                 LSTM_TUNE="never", LSTM_HIDDEN_SIZE=8, LSTM_WINSOR_LIMITS=[0.02, 0.03])
     measure = pd.Series([1.0], index=pd.PeriodIndex(["2020-01-01"], freq="D"))
     made = {n: make() for n, make in build_models(c, {"garman_klass_overnight": measure}).items() if make}
     assert (made["XGB-Standalone"].n_lags, made["XGB-Standalone"].n_trials) == (7, 3)
