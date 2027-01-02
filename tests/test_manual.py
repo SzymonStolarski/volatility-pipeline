@@ -68,8 +68,22 @@ def test_the_examples_in_the_manual_work(manual, monkeypatch, capsys):
     assert len(ran) == 2 and ran[0]["RUN_LABEL"] == "try-out"
     for c in [*scenarios, *namespace["SETUPS"], namespace["main"], namespace["robust"]]:
         assert c["DM_BENCHMARK"] in model_names(c), c["RUN_LABEL"]
-    # The template holds the values a run gets anyway.
-    assert differences(scenarios[-1]) == {} and scenarios[-1]["RUN_LABEL"] == "my-scenario"
+    # The template names every setting, with the value a run gets anyway.
+    template, c = blocks[-1], scenarios[-1]
+    assert all(re.search(rf"\b{name}=", template) for name in REFERENCE)
+    assert differences(c) == {} and c["RUN_LABEL"] == "my-scenario"
+    # Each of its three blocks can be used in the call
+    exec(template, alone := {})                         # copied into an empty notebook
+    assert alone["c"] == c
+    made = {}
+    for block in ("standard_search", "own_search", "no_search"):
+        assert f"**{block}" in template
+        made[block] = settings(A1, **namespace[block])
+    assert made["standard_search"] == settings(A1)
+    for group in ("XGB", "HYBRID", "LSTM"):
+        assert made["own_search"][f"{group}_SEARCH_SPACE"] != A1[f"{group}_SEARCH_SPACE"]
+        assert made["no_search"][f"{group}_TUNE"] == "never"
+    assert list(made["no_search"]["XGB_PARAMS"]) == list(A1["XGB_SEARCH_SPACE"])
 
 
 def test_explain_shows_one_setting(capsys):

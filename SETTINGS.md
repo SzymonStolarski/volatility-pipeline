@@ -205,6 +205,8 @@ c = settings(A1, TICKER="BZ=F", RUN_LABEL="no-search",
              LSTM_LR=0.001, LSTM_BATCH_SIZE=64)
 ```
 
+The [template](#template-with-every-setting) has a complete block for each of the three.
+
 What you leave out of `XGB_PARAMS` keeps the package's value; the
 [reference](#xgb_search_space) lists them. Before a run, `describe_models(c)` shows what is
 searched and what is fixed. After it, `run.table("hyperparameters")` shows the values every model
@@ -1015,9 +1017,83 @@ when you start from `A1` and do not name the setting.
 
 ## Template with every setting
 
-Copy it, and delete the lines you do not change.
+Copy it, keep one of the three blocks at the top, and delete the lines you do not change.
+To switch to another block, change the name after `**` in the call.
 
 ```python
+from volatility_pipeline.experiment import A1, settings
+
+# 1. How the hyperparameters of XGB and LSTM are set. Keep one of the three blocks.
+
+# Optuna searches all hyperparameters, in the standard ranges.
+standard_search = dict(
+    # XGB-Standalone
+    XGB_TUNE="first",  # or "always"
+    XGB_N_TRIALS=50,
+    XGB_SEARCH_SPACE={"n_estimators": (50, 500), "max_depth": (2, 7),
+                      "learning_rate": (0.01, 0.3), "subsample": (0.5, 1.0),
+                      "colsample_bytree": (0.5, 1.0), "min_child_weight": (1, 20),
+                      "reg_alpha": (0.0001, 10.0), "reg_lambda": (0.0001, 10.0)},
+    # XGB-COMB and the XGB hybrids
+    HYBRID_TUNE="first",  # or "always"
+    HYBRID_N_TRIALS=50,
+    HYBRID_SEARCH_SPACE={"n_estimators": (50, 500), "max_depth": (2, 7),
+                         "learning_rate": (0.01, 0.3), "subsample": (0.5, 1.0),
+                         "colsample_bytree": (0.5, 1.0), "min_child_weight": (1, 20),
+                         "reg_alpha": (0.0001, 10.0), "reg_lambda": (0.0001, 10.0)},
+    # all LSTM models
+    LSTM_TUNE="first",  # or "always"
+    LSTM_N_TRIALS=20,
+    LSTM_SEARCH_SPACE={"hidden_size": [16, 32, 64], "num_layers": [1, 2],
+                       "dropout": (0.0, 0.4), "lr": (0.0001, 0.01),
+                       "batch_size": [32, 64, 128]},
+)
+
+# Optuna searches only what you list. The rest is fixed, by you or at the package's value.
+own_search = dict(
+    # XGB-Standalone
+    XGB_TUNE="first",  # or "always"
+    XGB_N_TRIALS=30,
+    XGB_SEARCH_SPACE={"n_estimators": (100, 400), "max_depth": (2, 4),
+                      "learning_rate": (0.01, 0.1)},  # searched
+    XGB_PARAMS={"min_child_weight": 10},  # fixed
+    # XGB-COMB and the XGB hybrids
+    HYBRID_TUNE="first",  # or "always"
+    HYBRID_N_TRIALS=30,
+    HYBRID_SEARCH_SPACE={"n_estimators": (100, 400), "max_depth": (2, 4),
+                         "learning_rate": (0.01, 0.1)},  # searched
+    HYBRID_PARAMS={"min_child_weight": 10},  # fixed
+    # all LSTM models
+    LSTM_TUNE="first",  # or "always"
+    LSTM_N_TRIALS=30,
+    LSTM_SEARCH_SPACE={"hidden_size": [16, 32], "lr": (0.0005, 0.005)},  # searched
+    LSTM_NUM_LAYERS=1,  # fixed
+    LSTM_DROPOUT=0.1,  # fixed
+    LSTM_BATCH_SIZE=64,  # fixed
+)
+
+# No Optuna: every value is yours. These are the package's, as a start.
+no_search = dict(
+    # XGB-Standalone
+    XGB_TUNE="never",
+    XGB_PARAMS={"n_estimators": 200, "max_depth": 4, "learning_rate": 0.05,
+                "subsample": 0.8, "colsample_bytree": 0.8, "min_child_weight": 5,
+                "reg_alpha": 0.1, "reg_lambda": 1.0},
+    # XGB-COMB and the XGB hybrids
+    HYBRID_TUNE="never",
+    HYBRID_PARAMS={"n_estimators": 200, "max_depth": 4, "learning_rate": 0.05,
+                   "subsample": 0.8, "colsample_bytree": 0.8, "min_child_weight": 5,
+                   "reg_alpha": 0.1, "reg_lambda": 1.0},
+    # all LSTM models
+    LSTM_TUNE="never",
+    LSTM_HIDDEN_SIZE=32,
+    LSTM_NUM_LAYERS=1,
+    LSTM_DROPOUT=0.2,
+    LSTM_LR=0.001,
+    LSTM_BATCH_SIZE=32,
+)
+
+# 2. The scenario
 c = settings(A1,
 
     # Market and period
@@ -1062,43 +1138,22 @@ c = settings(A1,
     ML_N_LAGS=10,
     # XGB_N_LAGS=...,  # follows ML_N_LAGS
     XGB_USE_RETURNS=True,  # or False
-    XGB_TUNE="first",  # or "never", "always"
-    XGB_N_TRIALS=50,
     XGB_OPTUNA_JOBS=1,
-    XGB_SEARCH_SPACE={"n_estimators": (50, 500), "max_depth": (2, 7),
-                      "learning_rate": (0.01, 0.3), "subsample": (0.5, 1.0),
-                      "colsample_bytree": (0.5, 1.0), "min_child_weight": (1, 20),
-                      "reg_alpha": (0.0001, 10.0), "reg_lambda": (0.0001, 10.0)},
-    XGB_PARAMS=None,
     # HYBRID_N_LAGS=...,  # follows ML_N_LAGS
     HYBRID_USE_RETURNS=True,  # or False
-    HYBRID_TUNE="first",  # or "never", "always"
-    HYBRID_N_TRIALS=50,
     HYBRID_OPTUNA_JOBS=1,
-    HYBRID_SEARCH_SPACE={"n_estimators": (50, 500), "max_depth": (2, 7),
-                         "learning_rate": (0.01, 0.3), "subsample": (0.5, 1.0),
-                         "colsample_bytree": (0.5, 1.0), "min_child_weight": (1, 20),
-                         "reg_alpha": (0.0001, 10.0), "reg_lambda": (0.0001, 10.0)},
-    HYBRID_PARAMS=None,
 
     # Machine learning: LSTM
     # LSTM_LOOKBACK=...,  # follows ML_N_LAGS
-    LSTM_TUNE="first",  # or "never", "always"
-    LSTM_N_TRIALS=20,
-    LSTM_SEARCH_SPACE={"hidden_size": [16, 32, 64], "num_layers": [1, 2],
-                       "dropout": (0.0, 0.4), "lr": (0.0001, 0.01),
-                       "batch_size": [32, 64, 128]},
-    LSTM_HIDDEN_SIZE=32,
-    LSTM_NUM_LAYERS=1,
-    LSTM_DROPOUT=0.2,
-    LSTM_LR=0.001,
-    LSTM_BATCH_SIZE=32,
     LSTM_MAX_EPOCHS=100,
     LSTM_PATIENCE=10,
     LSTM_VAL_FRACTION=0.15,
     LSTM_WINSOR_LIMITS=(0.01, 0.01),
     LSTM_RETRANSFORM="smearing",  # or "none"
     LSTM_DEVICE="cpu",  # or "mps", "cuda"
+
+    # Hyperparameters: one of the blocks above
+    **standard_search,  # or **own_search, or **no_search
 
     # Tests and tables
     TEST_LOSS="qlike",  # or "squared", "absolute"

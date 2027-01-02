@@ -13,7 +13,8 @@ import textwrap
 from typing import Mapping
 
 from ..data import repo_root
-from ..models import LSTM_HYPERPARAMETERS
+from ..models import LSTM_HYPERPARAMETERS, XGB_HYPERPARAMETERS
+from ..models.xgb_models import _DEFAULT_XGB_PARAMS
 from .reference import REFERENCE, TOPICS, Setting, _is_number
 from .settings import A1, FOLLOWS, RUN_SETTINGS, unknown_setting
 
@@ -182,26 +183,85 @@ def _reference() -> str:
     return "\n".join(out)
 
 
+#: The models that each group of hyperparameter settings is for.
+_GROUPS = {"XGB": "XGB-Standalone", "HYBRID": "XGB-COMB and the XGB hybrids",
+           "LSTM": "all LSTM models"}
+
+
+def _variants() -> list[tuple[str, str, dict]]:
+    """Three ways to set the hyperparameters: (name, what it does, settings)."""
+    standard = {f"{g}_{s}": A1[f"{g}_{s}"] for g in _GROUPS
+                for s in ("TUNE", "N_TRIALS", "SEARCH_SPACE")}
+
+    trees = {"n_estimators": (100, 400), "max_depth": (2, 4), "learning_rate": (0.01, 0.1)}
+    own = {f"{g}_{s}": value for g in ("XGB", "HYBRID")
+           for s, value in (("TUNE", "first"), ("N_TRIALS", 30), ("SEARCH_SPACE", trees),
+                            ("PARAMS", {"min_child_weight": 10}))}
+    own |= {"LSTM_TUNE": "first", "LSTM_N_TRIALS": 30,
+            "LSTM_SEARCH_SPACE": {"hidden_size": (16, 32), "lr": (0.0005, 0.005)},
+            "LSTM_NUM_LAYERS": 1, "LSTM_DROPOUT": 0.1, "LSTM_BATCH_SIZE": 64}
+
+    values = {h: _DEFAULT_XGB_PARAMS[h] for h in XGB_HYPERPARAMETERS}
+    fixed = {f"{g}_{s}": value for g in ("XGB", "HYBRID")
+             for s, value in (("TUNE", "never"), ("PARAMS", values))}
+    fixed |= {"LSTM_TUNE": "never",
+              **{f"LSTM_{h.upper()}": A1[f"LSTM_{h.upper()}"] for h in LSTM_HYPERPARAMETERS}}
+
+    return [
+        ("standard_search", "Optuna searches all hyperparameters, in the standard ranges.", standard),
+        ("own_search", "Optuna searches only what you list. The rest is fixed, by you or at the package's value.", own),
+        ("no_search", "No Optuna: every value is yours. These are the package's, as a start.", fixed)]
+
+
+def _lines(name: str, value, comment: str = "") -> list[str]:
+    """One setting of the template. Lines break between the entries of a list, not inside one."""
+    text = f"{name}={_code(value)},".replace(" ", "\0")
+    for end in ("),", "],") if "(" in text else (",",):
+        text = text.replace(end + "\0", end + " ")
+    lines = textwrap.wrap(text, 92, break_on_hyphens=False, initial_indent="    ",
+                          subsequent_indent=" " * (len(name) + 6))
+    return [*lines[:-1], lines[-1] + (f"  # {comment}" if comment else "")]
+
+
 def _template() -> str:
     """Every setting in one call, with the value a run gets without naming it."""
-    lines = ["c = settings(A1,"]
+    variants = _variants()
+    lines = ["from volatility_pipeline.experiment import A1, settings", "",
+             "# 1. How the hyperparameters of XGB and LSTM are set. Keep one of the three blocks."]
+    for name, what, chosen in variants:
+        lines += ["", f"# {what}", f"{name} = dict("]
+        for group, models in _GROUPS.items():
+            lines.append(f"    # {models}")
+            searched = chosen.get(f"{group}_SEARCH_SPACE", {})
+            for setting in (n for n in chosen if n.startswith(group + "_")):
+                comment = ""
+                if setting.endswith("_TUNE") and searched:
+                    comment = 'or "always"'
+                elif name == "own_search" and setting.endswith("_SEARCH_SPACE"):
+                    comment = "searched"
+                elif name == "own_search" and not setting.endswith("_N_TRIALS"):
+                    comment = "fixed"
+                lines += _lines(setting, chosen[setting], comment)
+        lines.append(")")
+
+    in_variants = {setting for _, _, chosen in variants for setting in chosen}
+    first, *others = [name for name, _, _ in variants]
+    lines += ["", "# 2. The scenario", "c = settings(A1,"]
     for topic, entries in TOPICS.items():
         lines += ["", f"    # {topic}"]
         for name, s in entries.items():
+            if name in in_variants:
+                continue
             if name in FOLLOWS:
                 lines.append(f"    # {name}=...,  # follows {FOLLOWS[name][0]}")
                 continue
             value = {"TICKER": "BZ=F", "RUN_LABEL": "my-scenario"}.get(name, _START_VALUES[name])
-            others = [] if s.many or s.parts else [_code(v) for v in s.options or () if v != value]
-            comment = (f"  # or {len(others)} others, see {name}" if len(others) > 3 else
-                       f"  # or {', '.join(others)}" if others else "")
-            # Lines break between the entries of a list, not inside one.
-            text = f"{name}={_code(value)},".replace(" ", "\0")
-            for end in ("),", "],"):
-                text = text.replace(end + "\0", end + " ")
-            text = textwrap.wrap(text, 92, break_on_hyphens=False, initial_indent="    ",
-                                 subsequent_indent=" " * (len(name) + 6))
-            lines += [*text[:-1], text[-1] + comment]
+            options = [] if s.many or s.parts else [_code(v) for v in s.options or () if v != value]
+            lines += _lines(name, value, f"or {len(options)} others, see {name}" if len(options) > 3
+                            else f"or {', '.join(options)}" if options else "")
+        if topic.startswith("Machine learning: LSTM"):
+            lines += ["", "    # Hyperparameters: one of the blocks above",
+                      f"    **{first},  # or {', or '.join(f'**{n}' for n in others)}"]
     return "\n".join(["```python", *lines, ")", "```"]).replace("\0", " ")
 
 
@@ -210,7 +270,9 @@ def manual_text(old: str) -> str:
     before, rest = old.split(_START)
     after = rest.split(_END)[1]
     return (f"{before}{_START}\n\n{_reference()}\n\n## Template with every setting\n\n"
-            f"Copy it, and delete the lines you do not change.\n\n{_template()}\n\n{_END}{after}")
+            f"Copy it, keep one of the three blocks at the top, and delete the lines you do not "
+            f"change.\nTo switch to another block, change the name after `**` in the call.\n\n"
+            f"{_template()}\n\n{_END}{after}")
 
 
 def update_manual() -> bool:
