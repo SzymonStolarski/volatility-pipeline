@@ -30,10 +30,55 @@ mutation never needs to travel back to the parent.
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
 from functools import partial
-from typing import Callable
+from numbers import Integral, Real
+from typing import Callable, Mapping
 
 TUNE_MODES = ("never", "first", "always")
+
+
+@dataclass(frozen=True)
+class Hyperparameter:
+    """
+    One hyperparameter that a search can set. In a search space it has a (lowest, highest)
+    pair, or with `choices` the list of values to try.
+    """
+    what: str                           # its meaning, for explain() and SETTINGS.md
+    possible: str                       # the values it can have, in words ...
+    valid: Callable[[float], bool]      # ... and as a check
+    whole: bool = False                 # whole numbers only
+    log: bool = False                   # searched on a logarithmic scale
+    choices: bool = False
+
+    def accepts(self, value) -> bool:
+        number = Integral if self.whole else Real
+        return isinstance(value, number) and not isinstance(value, bool) and self.valid(value)
+
+    def suggest(self, trial, name: str, space):
+        if self.choices:
+            return trial.suggest_categorical(name, list(space))
+        if self.whole:
+            return trial.suggest_int(name, *space)
+        return trial.suggest_float(name, *space, log=self.log)
+
+
+def space_problem(space: Mapping, hyperparameters: Mapping[str, Hyperparameter]) -> str:
+    """What is wrong with a search space, in words; empty if nothing is."""
+    if not isinstance(space, Mapping) or not space:
+        return "it must be a dict with at least one hyperparameter to search"
+    for name, values in space.items():
+        if name not in hyperparameters:
+            return f"{name!r} cannot be searched; possible are {list(hyperparameters)}"
+        h = hyperparameters[name]
+        if not isinstance(values, (tuple, list)) or not values or not all(map(h.accepts, values)):
+            return f"{name} is {values!r}; each value must be {h.possible}"
+        if not h.choices:
+            if len(values) != 2 or not values[0] < values[1]:
+                return f"{name} is {values!r}; it must be (lowest, highest)"
+            if h.log and values[0] <= 0:
+                return f"{name} is {values!r}; the lowest value must be above 0"
+    return ""
 
 
 def chrono_split(

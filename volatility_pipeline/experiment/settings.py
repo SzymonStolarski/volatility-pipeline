@@ -25,6 +25,11 @@ _GARCH_FAMILY = tuple((family, dist)
                       for family in ("GARCH", "GJR-GARCH", "EGARCH", "APARCH", "FIGARCH")
                       for dist in ("normal", "t"))
 
+_XGB_RANGES = MappingProxyType({
+    "n_estimators": (50, 500), "max_depth": (2, 7), "learning_rate": (0.01, 0.3),
+    "subsample": (0.5, 1.0), "colsample_bytree": (0.5, 1.0), "min_child_weight": (1, 20),
+    "reg_alpha": (1e-4, 10.0), "reg_lambda": (1e-4, 10.0)})
+
 #: Article A1. Read-only, so that no notebook can change it by accident. The meaning and the
 #: options of every setting are in SETTINGS.md.
 A1: Mapping = MappingProxyType({
@@ -69,12 +74,14 @@ A1: Mapping = MappingProxyType({
     "XGB_TUNE":             "first",
     "XGB_N_TRIALS":         50,
     "XGB_OPTUNA_JOBS":      1,
+    "XGB_SEARCH_SPACE":     _XGB_RANGES,
     "XGB_PARAMS":           None,
     "HYBRID_N_LAGS":        10,
     "HYBRID_USE_RETURNS":   True,
     "HYBRID_TUNE":          "first",
     "HYBRID_N_TRIALS":      50,
     "HYBRID_OPTUNA_JOBS":   1,
+    "HYBRID_SEARCH_SPACE":  _XGB_RANGES,
     "HYBRID_PARAMS":        None,
     "LSTM_LOOKBACK":        10,
     "LSTM_HIDDEN_SIZE":     32,
@@ -87,6 +94,9 @@ A1: Mapping = MappingProxyType({
     "LSTM_VAL_FRACTION":    0.15,
     "LSTM_TUNE":            "first",
     "LSTM_N_TRIALS":        20,
+    "LSTM_SEARCH_SPACE":    MappingProxyType({
+        "hidden_size": (16, 32, 64), "num_layers": (1, 2), "dropout": (0.0, 0.4),
+        "lr": (1e-4, 1e-2), "batch_size": (32, 64, 128)}),
     "LSTM_WINSOR_LIMITS":   (0.01, 0.01),
     "LSTM_RETRANSFORM":     "smearing",
     "LSTM_DEVICE":          "cpu",
@@ -128,7 +138,18 @@ FOLLOWS = {
 
 def _plain(value):
     """Lists as tuples, so that settings read back from a saved run compare equal."""
+    if isinstance(value, Mapping):
+        return {name: _plain(v) for name, v in value.items()}
     return tuple(_plain(v) for v in value) if isinstance(value, (list, tuple)) else value
+
+
+def seed(c: Mapping, in_a1: int) -> int:
+    """
+    RANDOM_SEED for the two places that had a fixed seed of their own, `in_a1`, in article
+    A1. With A1's RANDOM_SEED they keep it, so that its results stay; any other RANDOM_SEED
+    reaches them like everything else.
+    """
+    return in_a1 if c["RANDOM_SEED"] == A1["RANDOM_SEED"] else c["RANDOM_SEED"]
 
 
 def unknown_setting(name: str) -> ValueError:
@@ -160,13 +181,21 @@ def settings(start: Mapping, **changes) -> dict:
 
 def _check(c: dict) -> None:
     for name, setting in REFERENCE.items():
-        if not setting.accepts(c[name]):
-            raise ValueError(f'{name} is {c[name]!r}; it must be {setting.expected}. '
-                             f'explain("{name}") says more.')
+        mistake = setting.mistake(c[name])
+        if mistake:
+            raise ValueError(f'{name} is {c[name]!r}; {mistake}. explain("{name}") says more.')
         if setting.only_with and c[name] != A1[name]:
             other, needed = setting.only_with
             if c[other] != needed:
                 raise ValueError(f"{name} has no effect without {other}={needed!r}.")
+        if setting.fixes and c[name] != A1[name]:
+            tune, space = f"{setting.fixes}_TUNE", f"{setting.fixes}_SEARCH_SPACE"
+            fixed = c[name] if isinstance(c[name], dict) else [setting.hyperparameter]
+            both = [h for h in fixed if h in c[space]]
+            if c[tune] != "never" and both:
+                raise ValueError(
+                    f"{name} has no effect on {', '.join(both)}: the search chooses that. Set "
+                    f'{tune}="never" to run without a search, or leave it out of {space}.')
 
     if not c["FULL_DATA_START"] < c["TRAIN_END"]:
         raise ValueError(f"the training period ends on {c['TRAIN_END']}, before the data start "

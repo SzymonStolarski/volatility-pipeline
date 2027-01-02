@@ -5,7 +5,9 @@ import xgboost as xgb
 
 from .garch_models import GARCHInputs, GARCHModel
 from .targets import log_variance_target, resolve_target, smearing_factor
-from .tuning import TuningCache, chrono_split, resolve_hyperparameters, validate_tune
+from .tuning import (
+    Hyperparameter, TuningCache, chrono_split, resolve_hyperparameters, validate_tune,
+)
 
 
 _DEFAULT_XGB_PARAMS: dict = {
@@ -19,10 +21,47 @@ _DEFAULT_XGB_PARAMS: dict = {
     "reg_lambda":       1.0,
     "objective":        "reg:squarederror",
     "verbosity":        0,
-    # n_jobs=1: single-threaded by default so that model-level process
-    # parallelism (RollingEvaluator n_jobs > 1) does not cause oversubscription.
-    # Set to -1 when evaluating a single model sequentially.
+    # One thread per model: the models already run side by side, and the numbers do
+    # not depend on how many cores a computer has.
     "n_jobs":           1,
+}
+
+#: What a search can set, in the order Optuna draws them (the order decides the numbers).
+XGB_HYPERPARAMETERS: dict[str, Hyperparameter] = {
+    "n_estimators": Hyperparameter(
+        "How many trees are built, each correcting the ones before.",
+        "a whole number from 1", lambda v: v >= 1, whole=True),
+    "max_depth": Hyperparameter(
+        "How many splits deep a tree can go. Deeper finds finer patterns, and overfits sooner.",
+        "a whole number from 1", lambda v: v >= 1, whole=True),
+    "learning_rate": Hyperparameter(
+        "How much each tree corrects. Smaller is more careful and needs more trees.",
+        "above 0, at most 1", lambda v: 0 < v <= 1, log=True),
+    "subsample": Hyperparameter(
+        "The share of the training days each tree sees.",
+        "above 0, at most 1", lambda v: 0 < v <= 1),
+    "colsample_bytree": Hyperparameter(
+        "The share of the inputs each tree sees.",
+        "above 0, at most 1", lambda v: 0 < v <= 1),
+    "min_child_weight": Hyperparameter(
+        "The fewest training days behind a value a tree can give. Higher overfits less.",
+        "a whole number from 0", lambda v: v >= 0, whole=True),
+    "reg_alpha": Hyperparameter(
+        "L1 penalty: sets small corrections to zero.", "a number from 0", lambda v: v >= 0, log=True),
+    "reg_lambda": Hyperparameter(
+        "L2 penalty: makes all corrections smaller.", "a number from 0", lambda v: v >= 0, log=True),
+}
+
+#: The ranges searched unless a model is given others: (lowest, highest).
+XGB_SEARCH_SPACE: dict = {
+    "n_estimators":     (50, 500),
+    "max_depth":        (2, 7),
+    "learning_rate":    (0.01, 0.3),
+    "subsample":        (0.5, 1.0),
+    "colsample_bytree": (0.5, 1.0),
+    "min_child_weight": (1, 20),
+    "reg_alpha":        (1e-4, 10.0),
+    "reg_lambda":       (1e-4, 10.0),
 }
 
 
@@ -32,9 +71,12 @@ def _optuna_tune(
     n_trials: int,
     seed: int,
     n_jobs: int = 1,
+    search_space: dict | None = None,
+    fixed: dict | None = None,
 ) -> dict:
     """
-    Tune XGBRegressor via Optuna on an 80/20 time-series holdout split.
+    Tune XGBRegressor via Optuna on an 80/20 time-series holdout split. Returns the best
+    values of the hyperparameters in `search_space`.
 
     Only the booster's own settings are searched. The feature set — n_lags
     lagged squared returns and n_lags lagged returns — is already built into X
@@ -44,9 +86,13 @@ def _optuna_tune(
 
     Parameters
     ----------
-    n_jobs : parallel Optuna workers (1 → sequential trials).
-             Keep at 1 when the caller is already inside a model-level process pool.
+    n_jobs : parallel Optuna workers (1 → sequential trials). With more, the order in
+             which trials finish decides the next ones, so a search cannot be repeated.
+    search_space : XGB_SEARCH_SPACE by default. What it leaves out keeps its value in
+             `fixed`, which is the package's own set by default.
     """
+    space = XGB_SEARCH_SPACE if search_space is None else search_space
+    fixed = _DEFAULT_XGB_PARAMS if fixed is None else fixed
     import optuna
     optuna.logging.set_verbosity(optuna.logging.WARNING)
 
@@ -56,18 +102,10 @@ def _optuna_tune(
 
     def objective(trial: "optuna.Trial") -> float:
         p = {
-            "n_estimators":     trial.suggest_int("n_estimators", 50, 500),
-            "max_depth":        trial.suggest_int("max_depth", 2, 7),
-            "learning_rate":    trial.suggest_float("learning_rate", 0.01, 0.3, log=True),
-            "subsample":        trial.suggest_float("subsample", 0.5, 1.0),
-            "colsample_bytree": trial.suggest_float("colsample_bytree", 0.5, 1.0),
-            "min_child_weight": trial.suggest_int("min_child_weight", 1, 20),
-            "reg_alpha":        trial.suggest_float("reg_alpha", 1e-4, 10.0, log=True),
-            "reg_lambda":       trial.suggest_float("reg_lambda", 1e-4, 10.0, log=True),
-            "objective":        "reg:squarederror",
-            "verbosity":        0,
-            "n_jobs":           1,   # always 1 inside trials; outer n_jobs handles concurrency
-            "random_state":     seed,
+            **fixed,
+            **{name: h.suggest(trial, name, space[name])
+               for name, h in XGB_HYPERPARAMETERS.items() if name in space},
+            "random_state": seed,
         }
         m = xgb.XGBRegressor(**p)
         m.fit(X_tr, y_tr)
@@ -78,9 +116,19 @@ def _optuna_tune(
         sampler=optuna.samplers.TPESampler(seed=seed),
     )
     study.optimize(objective, n_trials=n_trials, n_jobs=n_jobs, show_progress_bar=False)
-    best = study.best_params
-    best["objective"] = "reg:squarederror"
-    return best
+    return dict(study.best_params)
+
+
+def _fit_booster(model, X: np.ndarray, y: np.ndarray) -> tuple[dict, xgb.XGBRegressor]:
+    """Search if it is time to, then fit. Shared by the standalone and the hybrid model."""
+    found = resolve_hyperparameters(
+        model.tune, model.tuning_cache,
+        lambda: _optuna_tune(X, y, model.n_trials, model.seed, model.optuna_n_jobs,
+                             model.search_space, model.xgb_params),
+        {"random_state": model.seed},
+    )
+    params = {**model.xgb_params, "random_state": model.final_seed, "verbosity": 0, **found}
+    return params, xgb.XGBRegressor(**params).fit(X, y)
 
 
 _HP_NOISE = ("verbosity", "n_jobs", "objective", "random_state")
@@ -116,6 +164,8 @@ class XGBVolatilityModel:
         optuna_n_jobs: int = 1,
         xgb_params: dict | None = None,
         seed: int = 42,
+        final_seed: int = 0,
+        search_space: dict | None = None,
         log_target: bool = True,
         retransform: str = "smearing",
         target_floor_q: float = 0.01,
@@ -134,8 +184,13 @@ class XGBVolatilityModel:
         self.tuning_cache   = tuning_cache
         self.n_trials       = n_trials
         self.optuna_n_jobs  = optuna_n_jobs
-        self.xgb_params     = dict(xgb_params or _DEFAULT_XGB_PARAMS)
+        # What xgb_params leaves out keeps the package's value.
+        self.xgb_params     = {**_DEFAULT_XGB_PARAMS, **(xgb_params or {})}
+        self.search_space   = search_space
         self.seed           = seed
+        # The fit that follows a search has its own seed: article A1 was run with
+        # XGBoost's default there, which is 0.
+        self.final_seed     = final_seed
         self.log_target     = log_target
         self.retransform    = retransform
         self.target_floor_q = target_floor_q
@@ -156,14 +211,7 @@ class XGBVolatilityModel:
         X, y = self._build_features(sq, r, y_raw)
         if self.log_target:
             y = log_variance_target(y, self.target_floor_q)
-        params = resolve_hyperparameters(
-            self.tune, self.tuning_cache,
-            lambda: _optuna_tune(X, y, self.n_trials, self.seed, self.optuna_n_jobs),
-            {**self.xgb_params, "random_state": self.seed, "verbosity": 0},
-        )
-        self._params = dict(params)
-        self._model = xgb.XGBRegressor(**params)
-        self._model.fit(X, y)
+        self._params, self._model = _fit_booster(self, X, y)
         self._smearing = (
             smearing_factor(y, self._model.predict(X))
             if (self.log_target and self.retransform == "smearing" and len(X))
@@ -301,6 +349,8 @@ class XGBHybridModel:
         optuna_n_jobs: int = 1,
         xgb_params: dict | None = None,
         seed: int = 42,
+        final_seed: int = 0,
+        search_space: dict | None = None,
         log_target: bool = True,
         retransform: str = "smearing",
         target_floor_q: float = 0.01,
@@ -332,8 +382,10 @@ class XGBHybridModel:
         self.tuning_cache     = tuning_cache
         self.n_trials         = n_trials
         self.optuna_n_jobs    = optuna_n_jobs
-        self.xgb_params       = dict(xgb_params or _DEFAULT_XGB_PARAMS)
+        self.xgb_params       = {**_DEFAULT_XGB_PARAMS, **(xgb_params or {})}
+        self.search_space     = search_space
         self.seed             = seed
+        self.final_seed       = final_seed      # see XGBVolatilityModel
         # The log target applies to 'features' mode only: 'residual' mode is fit
         # on proxy - h, which is negative about half the time and has no log.
         self.log_target       = bool(log_target) and mode == "features"
@@ -372,14 +424,7 @@ class XGBHybridModel:
         if self.log_target:
             y = log_variance_target(y, self.target_floor_q)
 
-        params = resolve_hyperparameters(
-            self.tune, self.tuning_cache,
-            lambda: _optuna_tune(X, y, self.n_trials, self.seed, self.optuna_n_jobs),
-            {**self.xgb_params, "random_state": self.seed, "verbosity": 0},
-        )
-        self._params = dict(params)
-        self._xgb = xgb.XGBRegressor(**params)
-        self._xgb.fit(X, y)
+        self._params, self._xgb = _fit_booster(self, X, y)
         self._smearing = (
             smearing_factor(y, self._xgb.predict(X))
             if (self.log_target and self.retransform == "smearing" and len(X))

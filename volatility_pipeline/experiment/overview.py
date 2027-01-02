@@ -9,7 +9,9 @@ from __future__ import annotations
 import pandas as pd
 
 from ..evaluation.saved_runs import MARKET_NAMES
+from ..models import LSTM_HYPERPARAMETERS, XGB_HYPERPARAMETERS
 from .models import GROUP_COLOURS, garch_name, group_of, model_names
+from .settings import A1
 
 
 def _garch_inputs(c) -> str:
@@ -24,6 +26,28 @@ def _garch_inputs(c) -> str:
         return f"all {len(inputs)} GARCH models"
     return (f"{len(inputs)} GARCH models" + (f", without {', '.join(missing)}" if missing else "")
             + (f", also {', '.join(extra)}" if extra else ""))
+
+
+def _range(name: str, values) -> str:
+    h = {**XGB_HYPERPARAMETERS, **LSTM_HYPERPARAMETERS}[name]
+    return "/".join(map(str, values)) if h.choices else f"{values[0]} to {values[1]}"
+
+
+def _tuning(c, prefix: str) -> str:
+    """How the hyperparameters are set; ranges and values only where they are not A1's."""
+    trials, space = c[f"{prefix}_N_TRIALS"], c[f"{prefix}_SEARCH_SPACE"]
+    text = {"never": "none", "first": f"once, {trials} trials",
+            "always": f"every time, {trials} trials"}[c[f"{prefix}_TUNE"]]
+    if c[f"{prefix}_TUNE"] != "never" and space != A1[f"{prefix}_SEARCH_SPACE"]:
+        text += "; searches " + ", ".join(
+            f"{h} {_range(h, values)}"
+            for h, values in space.items())
+    fixed = (c[f"{prefix}_PARAMS"] or {}) if prefix != "LSTM" else {
+        h: c[f"LSTM_{h.upper()}"] for h in LSTM_HYPERPARAMETERS
+        if c[f"LSTM_{h.upper()}"] != A1[f"LSTM_{h.upper()}"]}
+    if fixed:
+        text += "; fixed " + ", ".join(f"{h} {value}" for h, value in fixed.items())
+    return text
 
 
 def _description(c, name: str) -> dict:
@@ -47,9 +71,7 @@ def _description(c, name: str) -> dict:
         elif "Hybrid" in group:
             out["inputs"] += " + " + name.split("-", 1)[1].rsplit("-", 1)[0]
         out["learns to forecast"] = c["ML_TARGET_PROXY"] or c["VARIANCE_PROXY"]
-        trials = c[f"{prefix}_N_TRIALS"]
-        out["tuning"] = {"never": "none", "first": f"once, {trials} trials",
-                         "always": f"every time, {trials} trials"}[c[f"{prefix}_TUNE"]]
+        out["tuning"] = _tuning(c, prefix)
     return out
 
 

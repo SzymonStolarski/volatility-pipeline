@@ -39,7 +39,7 @@ def test_every_option_has_a_meaning():
 
 def test_every_setting_says_what_it_accepts():
     for name, s in REFERENCE.items():
-        assert s.options or s.parts or (s.kind and s.valid), name
+        assert s.options or s.parts or (s.kind and (s.valid or s.problem)), name
         assert set(s.related) | set(s.only_with[:1]) <= set(REFERENCE) - {name}, name
     assert {source for source, _ in FOLLOWS.values()} | set(FOLLOWS) <= set(REFERENCE)
 
@@ -82,8 +82,13 @@ def test_explain_shows_one_setting(capsys):
     assert 'In this scenario:  "squared"' in capsys.readouterr().out
     explain("LSTM_LOOKBACK")
     assert "the value of ML_N_LAGS" in capsys.readouterr().out
-    explain("XGB_PARAMS")
-    assert 'only with XGB_TUNE = "never"' in capsys.readouterr().out
+    explain("WINDOW_SIZE")
+    assert 'only with WINDOW_TYPE = "sliding"' in capsys.readouterr().out
+    explain("LSTM_HIDDEN_SIZE")
+    assert 'Used when LSTM_TUNE is "never"' in capsys.readouterr().out
+    explain("XGB_SEARCH_SPACE")
+    text = capsys.readouterr().out
+    assert all(f"\n    {name} " in text for name in A1["XGB_SEARCH_SPACE"])
 
 
 def test_explain_lists_and_searches(capsys):

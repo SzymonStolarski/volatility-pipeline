@@ -11,6 +11,7 @@ from ..models import (
     LSTMHybridModel, LSTMVolatilityModel, XGBHybridModel, XGBVolatilityModel,
     make_garch, make_realized_garch, tuned_factory,
 )
+from .settings import seed
 
 EQUAL_WEIGHT = "GARCH-EW"
 
@@ -64,11 +65,13 @@ def build_models(c: Mapping, measures: Mapping) -> dict[str, Callable | None]:
             cls, tune=c[f"{prefix}_TUNE"], n_lags=c[f"{prefix}_N_LAGS"],
             use_returns=c[f"{prefix}_USE_RETURNS"], n_trials=c[f"{prefix}_N_TRIALS"],
             optuna_n_jobs=c[f"{prefix}_OPTUNA_JOBS"], xgb_params=c[f"{prefix}_PARAMS"],
-            target_floor_q=c["ML_TARGET_FLOOR_Q"], **inputs)
+            search_space=c[f"{prefix}_SEARCH_SPACE"], target_floor_q=c["ML_TARGET_FLOOR_Q"],
+            seed=c["RANDOM_SEED"], final_seed=seed(c, in_a1=0), **inputs)
 
     def lstm(cls, **inputs):
         return tuned_factory(
-            cls, tune=c["LSTM_TUNE"], n_trials=c["LSTM_N_TRIALS"], lookback=c["LSTM_LOOKBACK"],
+            cls, tune=c["LSTM_TUNE"], n_trials=c["LSTM_N_TRIALS"],
+            search_space=c["LSTM_SEARCH_SPACE"], lookback=c["LSTM_LOOKBACK"],
             hidden_size=c["LSTM_HIDDEN_SIZE"], num_layers=c["LSTM_NUM_LAYERS"],
             dropout=c["LSTM_DROPOUT"], lr=c["LSTM_LR"], max_epochs=c["LSTM_MAX_EPOCHS"],
             patience=c["LSTM_PATIENCE"], batch_size=c["LSTM_BATCH_SIZE"],

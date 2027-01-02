@@ -31,7 +31,7 @@ c = settings(A1, TICKER="NG=F", RUN_LABEL="sliding500", WINDOW_TYPE="sliding", W
 ```
 
 Here `A1`, the settings of the first article, is the starting point. It is only that: you can
-change every value, and [make a starting point of your own](#4-your-own-starting-point).
+change every value, and [make a starting point of your own](#5-your-own-starting-point).
 
 ## 2. Creating a scenario, step by step
 
@@ -49,7 +49,7 @@ which of them made the difference.
 | The true variance | What are the forecasts compared with? What do XGB and LSTM learn? What happens on roll days? | [The variance to forecast](#the-variance-to-forecast) |
 | Estimation over time | All past data, or only the most recent? How often are the models estimated again? | [Rolling evaluation](#rolling-evaluation) |
 | Models | Which GARCH models? Combiners, or hybrids with one GARCH model? | [Models](#models) |
-| Machine learning | How many past days do the models see? Are their hyperparameters searched or fixed? | [Inputs and XGB](#machine-learning-inputs-and-xgb), [LSTM](#machine-learning-lstm) |
+| Machine learning | How many past days do the models see? Are their hyperparameters [searched or fixed](#4-xgb-and-lstm-searched-or-fixed-hyperparameters)? | [Inputs and XGB](#machine-learning-inputs-and-xgb), [LSTM](#machine-learning-lstm) |
 | Comparison | Which loss, which benchmark, which significance level? | [Tests and tables](#tests-and-tables) |
 | Name and place | What is the run called, and is it a try-out or one to keep? | [Name, saving and computing](#name-saving-and-computing) |
 
@@ -139,15 +139,6 @@ c = settings(A1, TICKER="BZ=F", RUN_LABEL="single-hybrids", COMBINER_MODELS=[],
              HYBRID_SPECS=[("GARCH", "normal", "features"), ("EGARCH", "t", "features")])
 ```
 
-**Fixed hyperparameters**, without any search:
-
-```python
-c = settings(A1, TICKER="BZ=F", RUN_LABEL="no-tuning",
-             XGB_TUNE="never", HYBRID_TUNE="never", LSTM_TUNE="never",
-             XGB_PARAMS={"n_estimators": 300, "max_depth": 3, "learning_rate": 0.05},
-             LSTM_HIDDEN_SIZE=64)
-```
-
 **Several scenarios at once**, here two markets with three window lengths:
 
 ```python
@@ -157,7 +148,69 @@ SETUPS = [settings(A1, TICKER=ticker, RUN_LABEL=f"sliding{days}",
 describe_models(*SETUPS)
 ```
 
-## 4. Your own starting point
+## 4. XGB and LSTM: searched or fixed hyperparameters
+
+Hyperparameters, such as the depth of the trees or the size of the network, can be set in two
+ways. `..._TUNE` decides which:
+
+| | `..._TUNE` | What you specify |
+|---|---|---|
+| **Optuna searches** them | `"first"`: once; `"always"`: at every re-estimation | the ranges in `..._SEARCH_SPACE`, and the number of tries in `..._N_TRIALS` |
+| **You fix** them | `"never"` | the values: in `XGB_PARAMS` and `HYBRID_PARAMS`, and for LSTM in `LSTM_HIDDEN_SIZE`, `LSTM_NUM_LAYERS`, `LSTM_DROPOUT`, `LSTM_LR`, `LSTM_BATCH_SIZE` |
+
+A search tries its combinations on the first 80% of the training days and keeps the one that
+forecasts the last 20% best. It never sees the test period.
+
+There are three groups of settings, by the first word of their names:
+
+| Models | Settings |
+|---|---|
+| XGB-Standalone | `XGB_...` |
+| XGB-COMB and the XGB hybrids | `HYBRID_...` |
+| all LSTM models | `LSTM_...` |
+
+**A search in your own ranges.** A search space is the whole list of what is searched. To change
+one range and keep the others, take over A1's list first, as here:
+
+```python
+c = settings(A1, TICKER="BZ=F", RUN_LABEL="smaller-models",
+             XGB_SEARCH_SPACE={**A1["XGB_SEARCH_SPACE"], "max_depth": (2, 4)},
+             HYBRID_SEARCH_SPACE={**A1["HYBRID_SEARCH_SPACE"], "max_depth": (2, 4)},
+             LSTM_SEARCH_SPACE={**A1["LSTM_SEARCH_SPACE"], "hidden_size": [8, 16]},
+             LSTM_N_TRIALS=40)
+```
+
+XGB's ranges, and `dropout` and `lr` of LSTM, are (lowest, highest). `hidden_size`, `num_layers`
+and `batch_size` are lists of the values to try.
+
+**Some searched, the others fixed.** What is not in the search space keeps its fixed value:
+
+```python
+trees = {"n_estimators": (50, 300), "learning_rate": (0.01, 0.1)}
+
+c = settings(A1, TICKER="BZ=F", RUN_LABEL="fixed-architecture",
+             XGB_SEARCH_SPACE=trees, XGB_PARAMS={"max_depth": 3},
+             HYBRID_SEARCH_SPACE=trees, HYBRID_PARAMS={"max_depth": 3},
+             LSTM_SEARCH_SPACE={"lr": (0.0001, 0.01), "dropout": (0.0, 0.4)},
+             LSTM_HIDDEN_SIZE=64, LSTM_NUM_LAYERS=2)
+```
+
+**Everything fixed**, without Optuna:
+
+```python
+c = settings(A1, TICKER="BZ=F", RUN_LABEL="no-search",
+             XGB_TUNE="never", XGB_PARAMS={"n_estimators": 300, "max_depth": 3},
+             HYBRID_TUNE="never", HYBRID_PARAMS={"n_estimators": 300, "max_depth": 3},
+             LSTM_TUNE="never", LSTM_HIDDEN_SIZE=64, LSTM_NUM_LAYERS=1, LSTM_DROPOUT=0.1,
+             LSTM_LR=0.001, LSTM_BATCH_SIZE=64)
+```
+
+What you leave out of `XGB_PARAMS` keeps the package's value; the
+[reference](#xgb_search_space) lists them. Before a run, `describe_models(c)` shows what is
+searched and what is fixed. After it, `run.table("hyperparameters")` shows the values every model
+was estimated with.
+
+## 5. Your own starting point
 
 Decisions that hold for a whole article belong in one place, and its scenarios start from there:
 
@@ -182,7 +235,24 @@ ARTICLE = MappingProxyType(settings(A1, FULL_DATA_END="2027-01-01"))
 
 Once an article is submitted, leave its starting point as it is.
 
-## 5. Easy to get wrong
+## 6. Repeating a run exactly
+
+The same settings give identical forecasts, tests and tables each time. One setting,
+`RANDOM_SEED`, decides everything that is random: the searches, XGB, LSTM, and the bootstraps
+and simulations in the tests. The number of models computed at the same time does not matter.
+
+To see how much of a result is luck, run the same scenario with other seeds. The GARCH models
+have no randomness, so only XGB, LSTM and the p-values of the simulated tests change:
+
+```python
+SETUPS = [settings(A1, TICKER="NG=F", RUN_LABEL=f"seed{n}", RANDOM_SEED=n) for n in (1, 2, 3)]
+```
+
+Identical numbers also need the same prices, package versions and kind of computer. So keep
+`DATA_SNAPSHOT="auto"` and `LSTM_DEVICE="cpu"`. Every run saves its package versions and the
+fingerprint of its price file.
+
+## 7. Easy to get wrong
 
 - **Some settings follow others.** `ML_N_LAGS=20` also gives LSTM 20 days, and a shorter
   `GARCH_SPECS` also changes the combiners and GARCH-EW. To prevent it, set the following one
@@ -193,14 +263,16 @@ Once an article is submitted, leave its starting point as it is.
   last prices may not be final yet.
 - **No gap between training and test.** Trading days between `TRAIN_END` and `TEST_START` are not
   used at all.
-- **A search ignores fixed hyperparameters.** `XGB_PARAMS`, `LSTM_HIDDEN_SIZE` and similar ones
-  need `..._TUNE="never"`. Setting them without it is an error.
+- **A hyperparameter is either searched or fixed.** Setting `LSTM_HIDDEN_SIZE` while the search
+  chooses it is an error: switch the search off, or take it out of the search space.
+- **XGB-Standalone and XGB-COMB have separate settings.** If you change `XGB_TUNE`, you will
+  usually want the same for `HYBRID_TUNE`.
 - **Losses are not always comparable.** Two runs can be compared directly only with the same
   market, test days, `VARIANCE_PROXY` and `ROLL_HANDLING`.
 - **Choose the main scenario before you see results.** If you pick the best of many, its
   advantage is partly luck. Report the others as robustness checks.
 
-## 6. What no setting can change
+## 8. What no setting can change
 
 | You want | What it takes |
 |---|---|
@@ -208,11 +280,11 @@ Once an article is submitted, leave its starting point as it is.
 | forecasts for more than one day ahead | an extension of `volatility_pipeline/evaluation/rolling_forecast.py` |
 | another measure of variance | a function and a line in `PROXY_REGISTRY`, `volatility_pipeline/evaluation/proxies.py`. It must give the variance of one day; Yang-Zhang averages over several, so it is not an option |
 | another model | see "Changing which models exist" in `experiments/README.md` |
-| other ranges for the hyperparameter search | `_optuna_tune` in `volatility_pipeline/models/xgb_models.py`, `LSTM_SEARCH_SPACE` in `volatility_pipeline/models/lstm_models.py` |
+| a search over another hyperparameter | a line in `XGB_HYPERPARAMETERS`, `volatility_pipeline/models/xgb_models.py`, or `LSTM_HYPERPARAMETERS`, `volatility_pipeline/models/lstm_models.py` |
 
-## 7. Keeping this manual up to date
+## 9. Keeping this manual up to date
 
-Sections 1 to 6 are written by hand. The reference below is made from
+The sections above are written by hand. The reference below is made from
 `volatility_pipeline/experiment/reference.py`, so change a description there and then run:
 
 ```python
@@ -237,8 +309,8 @@ when you start from `A1` and do not name the setting.
 | [The variance to forecast](#the-variance-to-forecast) | [`VARIANCE_PROXY`](#variance_proxy), [`ML_TARGET_PROXY`](#ml_target_proxy), [`ROLL_HANDLING`](#roll_handling), [`PROXY_FLOOR_Q`](#proxy_floor_q), [`ML_TARGET_FLOOR_Q`](#ml_target_floor_q), [`REALGARCH_FLOOR_Q`](#realgarch_floor_q) |
 | [Rolling evaluation](#rolling-evaluation) | [`N_AHEAD`](#n_ahead), [`REFIT_EVERY`](#refit_every), [`WINDOW_TYPE`](#window_type), [`WINDOW_SIZE`](#window_size) |
 | [Models](#models) | [`MODELS`](#models), [`GARCH_SPECS`](#garch_specs), [`ASYM_ORDER`](#asym_order), [`REALIZED_GARCH_SPECS`](#realized_garch_specs), [`GARCH_EW`](#garch_ew), [`COMBINER_MODELS`](#combiner_models), [`COMBINER_GARCH_SPECS`](#combiner_garch_specs), [`HYBRID_SPECS`](#hybrid_specs), [`LSTM_HYBRID_SPECS`](#lstm_hybrid_specs) |
-| [Machine learning: inputs and XGB](#machine-learning-inputs-and-xgb) | [`ML_N_LAGS`](#ml_n_lags), [`XGB_N_LAGS`](#xgb_n_lags), [`XGB_USE_RETURNS`](#xgb_use_returns), [`XGB_TUNE`](#xgb_tune), [`XGB_N_TRIALS`](#xgb_n_trials), [`XGB_OPTUNA_JOBS`](#xgb_optuna_jobs), [`XGB_PARAMS`](#xgb_params), [`HYBRID_N_LAGS`](#hybrid_n_lags), [`HYBRID_USE_RETURNS`](#hybrid_use_returns), [`HYBRID_TUNE`](#hybrid_tune), [`HYBRID_N_TRIALS`](#hybrid_n_trials), [`HYBRID_OPTUNA_JOBS`](#hybrid_optuna_jobs), [`HYBRID_PARAMS`](#hybrid_params) |
-| [Machine learning: LSTM](#machine-learning-lstm) | [`LSTM_LOOKBACK`](#lstm_lookback), [`LSTM_TUNE`](#lstm_tune), [`LSTM_N_TRIALS`](#lstm_n_trials), [`LSTM_HIDDEN_SIZE`](#lstm_hidden_size), [`LSTM_NUM_LAYERS`](#lstm_num_layers), [`LSTM_DROPOUT`](#lstm_dropout), [`LSTM_LR`](#lstm_lr), [`LSTM_BATCH_SIZE`](#lstm_batch_size), [`LSTM_MAX_EPOCHS`](#lstm_max_epochs), [`LSTM_PATIENCE`](#lstm_patience), [`LSTM_VAL_FRACTION`](#lstm_val_fraction), [`LSTM_WINSOR_LIMITS`](#lstm_winsor_limits), [`LSTM_RETRANSFORM`](#lstm_retransform), [`LSTM_DEVICE`](#lstm_device) |
+| [Machine learning: inputs and XGB](#machine-learning-inputs-and-xgb) | [`ML_N_LAGS`](#ml_n_lags), [`XGB_N_LAGS`](#xgb_n_lags), [`XGB_USE_RETURNS`](#xgb_use_returns), [`XGB_TUNE`](#xgb_tune), [`XGB_N_TRIALS`](#xgb_n_trials), [`XGB_OPTUNA_JOBS`](#xgb_optuna_jobs), [`XGB_SEARCH_SPACE`](#xgb_search_space), [`XGB_PARAMS`](#xgb_params), [`HYBRID_N_LAGS`](#hybrid_n_lags), [`HYBRID_USE_RETURNS`](#hybrid_use_returns), [`HYBRID_TUNE`](#hybrid_tune), [`HYBRID_N_TRIALS`](#hybrid_n_trials), [`HYBRID_OPTUNA_JOBS`](#hybrid_optuna_jobs), [`HYBRID_SEARCH_SPACE`](#hybrid_search_space), [`HYBRID_PARAMS`](#hybrid_params) |
+| [Machine learning: LSTM](#machine-learning-lstm) | [`LSTM_LOOKBACK`](#lstm_lookback), [`LSTM_TUNE`](#lstm_tune), [`LSTM_N_TRIALS`](#lstm_n_trials), [`LSTM_SEARCH_SPACE`](#lstm_search_space), [`LSTM_HIDDEN_SIZE`](#lstm_hidden_size), [`LSTM_NUM_LAYERS`](#lstm_num_layers), [`LSTM_DROPOUT`](#lstm_dropout), [`LSTM_LR`](#lstm_lr), [`LSTM_BATCH_SIZE`](#lstm_batch_size), [`LSTM_MAX_EPOCHS`](#lstm_max_epochs), [`LSTM_PATIENCE`](#lstm_patience), [`LSTM_VAL_FRACTION`](#lstm_val_fraction), [`LSTM_WINSOR_LIMITS`](#lstm_winsor_limits), [`LSTM_RETRANSFORM`](#lstm_retransform), [`LSTM_DEVICE`](#lstm_device) |
 | [Tests and tables](#tests-and-tables) | [`TEST_LOSS`](#test_loss), [`REPORT_METRICS`](#report_metrics), [`DM_BENCHMARK`](#dm_benchmark), [`DM_ALPHA`](#dm_alpha), [`MCS_ALPHA`](#mcs_alpha), [`MCS_BLOCK_SIZE`](#mcs_block_size), [`N_BOOT`](#n_boot), [`RANDOM_SEED`](#random_seed) |
 | [Name, saving and computing](#name-saving-and-computing) | [`RUN_LABEL`](#run_label), [`RUN_PURPOSE`](#run_purpose), [`EXPORT_ROOT`](#export_root), [`PARALLEL_JOBS`](#parallel_jobs) |
 
@@ -571,36 +643,60 @@ when you start from `A1` and do not name the setting.
 **When the hyperparameters of XGB-Standalone are searched.** Use the same cadence for XGB, the hybrids and LSTM; otherwise the comparison favours the one that is tuned more.
 
 - If you leave it out: `"first"`
-- See also: [`HYBRID_TUNE`](#hybrid_tune), [`LSTM_TUNE`](#lstm_tune), [`XGB_N_TRIALS`](#xgb_n_trials), [`XGB_PARAMS`](#xgb_params)
+- See also: [`XGB_SEARCH_SPACE`](#xgb_search_space), [`XGB_N_TRIALS`](#xgb_n_trials), [`XGB_PARAMS`](#xgb_params), [`HYBRID_TUNE`](#hybrid_tune), [`LSTM_TUNE`](#lstm_tune)
 
 | Options | Meaning |
 |---|---|
-| `"never"` | No search: the fixed values are used. |
+| `"never"` | No search: the values you fix are used. |
 | `"first"` | One search at the first estimation; its result is kept for the whole test period. |
 | `"always"` | A new search at every re-estimation. Very slow, hours for an LSTM. |
 
 ### XGB_N_TRIALS
 
-**How many combinations a search for XGB-Standalone tries.** Not used with `XGB_TUNE="never"`. The ranges are in `_optuna_tune` in `volatility_pipeline/models/xgb_models.py`.
+**How many combinations a search for XGB-Standalone tries.** Not used with `XGB_TUNE="never"`.
 
 - If you leave it out: `50`
 - Value: a whole number from 1
+- See also: [`XGB_SEARCH_SPACE`](#xgb_search_space)
 
 ### XGB_OPTUNA_JOBS
 
-**How many combinations of a search for XGB-Standalone are tried at the same time.** Keep 1: the models already run side by side, and with more the search can end differently each time.
+**How many combinations of a search for XGB-Standalone are tried at the same time.** The models already run side by side, see `PARALLEL_JOBS`.
 
 - If you leave it out: `1`
-- Value: a whole number from 1, or -1 for one per core
+
+| Options | Meaning |
+|---|---|
+| `1` | One after another. With more, the order in which they finish would change the result from run to run. |
+
+### XGB_SEARCH_SPACE
+
+**Which hyperparameters of XGB-Standalone are searched, and between which values.** This is the whole list: a hyperparameter that is not in it is not searched and keeps its value from `XGB_PARAMS`. To change one range and keep the rest, write `{**A1["XGB_SEARCH_SPACE"], "max_depth": (2, 4)}`. Not used with `XGB_TUNE="never"`.
+
+- If you leave it out: `{"n_estimators": (50, 500), "max_depth": (2, 7), "learning_rate": (0.01, 0.3), "subsample": (0.5, 1.0), "colsample_bytree": (0.5, 1.0), "min_child_weight": (1, 20), "reg_alpha": (0.0001, 10.0), "reg_lambda": (0.0001, 10.0)}`
+- Value: a dict with the lowest and the highest value to try, e.g. `{"max_depth": (2, 4)}`
+- See also: [`XGB_TUNE`](#xgb_tune), [`XGB_PARAMS`](#xgb_params), [`HYBRID_SEARCH_SPACE`](#hybrid_search_space)
+
+| Hyperparameter | Meaning |
+|---|---|
+| `n_estimators` | How many trees are built, each correcting the ones before. Possible: a whole number from 1. If you set nothing: 50 to 500 in a search, 200 without. |
+| `max_depth` | How many splits deep a tree can go. Deeper finds finer patterns, and overfits sooner. Possible: a whole number from 1. If you set nothing: 2 to 7 in a search, 4 without. |
+| `learning_rate` | How much each tree corrects. Smaller is more careful and needs more trees. Possible: above 0, at most 1. If you set nothing: 0.01 to 0.3 in a search, 0.05 without. |
+| `subsample` | The share of the training days each tree sees. Possible: above 0, at most 1. If you set nothing: 0.5 to 1.0 in a search, 0.8 without. |
+| `colsample_bytree` | The share of the inputs each tree sees. Possible: above 0, at most 1. If you set nothing: 0.5 to 1.0 in a search, 0.8 without. |
+| `min_child_weight` | The fewest training days behind a value a tree can give. Higher overfits less. Possible: a whole number from 0. If you set nothing: 1 to 20 in a search, 5 without. |
+| `reg_alpha` | L1 penalty: sets small corrections to zero. Possible: a number from 0. If you set nothing: 0.0001 to 10.0 in a search, 0.1 without. |
+| `reg_lambda` | L2 penalty: makes all corrections smaller. Possible: a number from 0. If you set nothing: 0.0001 to 10.0 in a search, 1.0 without. |
 
 ### XGB_PARAMS
 
-**Fixed hyperparameters of XGB-Standalone.** They replace the package's own set as a whole: what you leave out gets XGBoost's default.
+**The values of hyperparameters of XGB-Standalone that are not searched.** What you leave out keeps the package's value, see the table. Any other parameter of XGBoost's XGBRegressor is possible too.
 
 - If you leave it out: `None`
-- Value: a dict, e.g. `{"n_estimators": 300, "max_depth": 3}`
-- `None`: The package's own values, `_DEFAULT_XGB_PARAMS` in `volatility_pipeline/models/xgb_models.py`.
-- Has an effect only with [`XGB_TUNE`](#xgb_tune) = `"never"`
+- Value: a dict with the values to use, e.g. `{"max_depth": 3, "n_estimators": 300}`
+- `None`: The package's values for all of them.
+- See also: [`XGB_TUNE`](#xgb_tune), [`XGB_SEARCH_SPACE`](#xgb_search_space), [`HYBRID_PARAMS`](#hybrid_params)
+- Hyperparameter: the same as for [`XGB_SEARCH_SPACE`](#xgb_search_space)
 
 ### HYBRID_N_LAGS
 
@@ -625,7 +721,7 @@ when you start from `A1` and do not name the setting.
 **When the hyperparameters of XGB-COMB and the XGB hybrids are searched.**
 
 - If you leave it out: `"first"`
-- See also: [`XGB_TUNE`](#xgb_tune), [`LSTM_TUNE`](#lstm_tune), [`HYBRID_N_TRIALS`](#hybrid_n_trials), [`HYBRID_PARAMS`](#hybrid_params)
+- See also: [`HYBRID_SEARCH_SPACE`](#hybrid_search_space), [`HYBRID_N_TRIALS`](#hybrid_n_trials), [`HYBRID_PARAMS`](#hybrid_params), [`XGB_TUNE`](#xgb_tune), [`LSTM_TUNE`](#lstm_tune)
 - Options: the same as for [`XGB_TUNE`](#xgb_tune)
 
 ### HYBRID_N_TRIALS
@@ -634,22 +730,36 @@ when you start from `A1` and do not name the setting.
 
 - If you leave it out: `50`
 - Value: a whole number from 1
+- See also: [`HYBRID_SEARCH_SPACE`](#hybrid_search_space)
 
 ### HYBRID_OPTUNA_JOBS
 
-**How many combinations of such a search are tried at the same time.** Keep 1, for the same reasons as `XGB_OPTUNA_JOBS`.
+**How many combinations of such a search are tried at the same time.**
 
 - If you leave it out: `1`
-- Value: a whole number from 1, or -1 for one per core
+
+| Options | Meaning |
+|---|---|
+| `1` | One after another. With more, the order in which they finish would change the result from run to run. |
+
+### HYBRID_SEARCH_SPACE
+
+**Which hyperparameters of XGB-COMB and the XGB hybrids are searched, and between which values.** Works as `XGB_SEARCH_SPACE`, with `HYBRID_PARAMS` for the rest.
+
+- If you leave it out: `{"n_estimators": (50, 500), "max_depth": (2, 7), "learning_rate": (0.01, 0.3), "subsample": (0.5, 1.0), "colsample_bytree": (0.5, 1.0), "min_child_weight": (1, 20), "reg_alpha": (0.0001, 10.0), "reg_lambda": (0.0001, 10.0)}`
+- Value: a dict with the lowest and the highest value to try, e.g. `{"max_depth": (2, 4)}`
+- See also: [`HYBRID_TUNE`](#hybrid_tune), [`HYBRID_PARAMS`](#hybrid_params), [`XGB_SEARCH_SPACE`](#xgb_search_space)
+- Hyperparameter: the same as for [`XGB_SEARCH_SPACE`](#xgb_search_space)
 
 ### HYBRID_PARAMS
 
-**Fixed hyperparameters of XGB-COMB and the XGB hybrids.** Works as `XGB_PARAMS`.
+**The values of hyperparameters of XGB-COMB and the XGB hybrids that are not searched.** Works as `XGB_PARAMS`.
 
 - If you leave it out: `None`
-- Value: a dict, e.g. `{"n_estimators": 300, "max_depth": 3}`
-- `None`: The package's own values.
-- Has an effect only with [`HYBRID_TUNE`](#hybrid_tune) = `"never"`
+- Value: a dict with the values to use, e.g. `{"max_depth": 3, "n_estimators": 300}`
+- `None`: The package's values for all of them.
+- See also: [`HYBRID_TUNE`](#hybrid_tune), [`HYBRID_SEARCH_SPACE`](#hybrid_search_space), [`XGB_PARAMS`](#xgb_params)
+- Hyperparameter: the same as for [`XGB_SEARCH_SPACE`](#xgb_search_space)
 
 ## Machine learning: LSTM
 
@@ -662,10 +772,10 @@ when you start from `A1` and do not name the setting.
 
 ### LSTM_TUNE
 
-**When the hyperparameters of the LSTM models are searched.** The search sets `LSTM_HIDDEN_SIZE`, `LSTM_NUM_LAYERS`, `LSTM_DROPOUT`, `LSTM_LR` and `LSTM_BATCH_SIZE`, and ignores the values you give for them. Its ranges are in `LSTM_SEARCH_SPACE` in `volatility_pipeline/models/lstm_models.py`.
+**When the hyperparameters of the LSTM models are searched.** Without a search, the network is the one you describe with `LSTM_HIDDEN_SIZE`, `LSTM_NUM_LAYERS`, `LSTM_DROPOUT`, `LSTM_LR` and `LSTM_BATCH_SIZE`.
 
 - If you leave it out: `"first"`
-- See also: [`XGB_TUNE`](#xgb_tune), [`HYBRID_TUNE`](#hybrid_tune), [`LSTM_N_TRIALS`](#lstm_n_trials)
+- See also: [`LSTM_SEARCH_SPACE`](#lstm_search_space), [`LSTM_N_TRIALS`](#lstm_n_trials), [`XGB_TUNE`](#xgb_tune), [`HYBRID_TUNE`](#hybrid_tune)
 - Options: the same as for [`XGB_TUNE`](#xgb_tune)
 
 ### LSTM_N_TRIALS
@@ -674,6 +784,23 @@ when you start from `A1` and do not name the setting.
 
 - If you leave it out: `20`
 - Value: a whole number from 1
+- See also: [`LSTM_SEARCH_SPACE`](#lstm_search_space)
+
+### LSTM_SEARCH_SPACE
+
+**Which hyperparameters of the LSTM models are searched, and which values are tried.** This is the whole list: a hyperparameter that is not in it is not searched and keeps the value of its own setting. To change one entry and keep the rest, write `{**A1["LSTM_SEARCH_SPACE"], "hidden_size": [8, 16]}`. Not used with `LSTM_TUNE="never"`.
+
+- If you leave it out: `{"hidden_size": [16, 32, 64], "num_layers": [1, 2], "dropout": (0.0, 0.4), "lr": (0.0001, 0.01), "batch_size": [32, 64, 128]}`
+- Value: a dict with the values to try, e.g. `{"hidden_size": [16, 32], "lr": (0.001, 0.01)}`
+- See also: [`LSTM_TUNE`](#lstm_tune), [`LSTM_HIDDEN_SIZE`](#lstm_hidden_size), [`LSTM_NUM_LAYERS`](#lstm_num_layers), [`LSTM_DROPOUT`](#lstm_dropout), [`LSTM_LR`](#lstm_lr), [`LSTM_BATCH_SIZE`](#lstm_batch_size)
+
+| Hyperparameter | Meaning |
+|---|---|
+| `hidden_size` | A list of the values to try, each one a whole number from 1. Without a search: `LSTM_HIDDEN_SIZE`. |
+| `num_layers` | A list of the values to try, each one a whole number from 1. Without a search: `LSTM_NUM_LAYERS`. |
+| `dropout` | The lowest and the highest value, each one a number from 0 to below 1. Without a search: `LSTM_DROPOUT`. |
+| `lr` | The lowest and the highest value, each one a number above 0. Without a search: `LSTM_LR`. |
+| `batch_size` | A list of the values to try, each one a whole number from 1. Without a search: `LSTM_BATCH_SIZE`. |
 
 ### LSTM_HIDDEN_SIZE
 
@@ -681,7 +808,8 @@ when you start from `A1` and do not name the setting.
 
 - If you leave it out: `32`
 - Value: a whole number from 1
-- Has an effect only with [`LSTM_TUNE`](#lstm_tune) = `"never"`
+- Used when [`LSTM_TUNE`](#lstm_tune) is `"never"`, or when [`LSTM_SEARCH_SPACE`](#lstm_search_space) leaves out `hidden_size`
+- See also: [`LSTM_TUNE`](#lstm_tune), [`LSTM_SEARCH_SPACE`](#lstm_search_space)
 
 ### LSTM_NUM_LAYERS
 
@@ -689,7 +817,8 @@ when you start from `A1` and do not name the setting.
 
 - If you leave it out: `1`
 - Value: a whole number from 1
-- Has an effect only with [`LSTM_TUNE`](#lstm_tune) = `"never"`
+- Used when [`LSTM_TUNE`](#lstm_tune) is `"never"`, or when [`LSTM_SEARCH_SPACE`](#lstm_search_space) leaves out `num_layers`
+- See also: [`LSTM_TUNE`](#lstm_tune), [`LSTM_SEARCH_SPACE`](#lstm_search_space)
 
 ### LSTM_DROPOUT
 
@@ -697,7 +826,8 @@ when you start from `A1` and do not name the setting.
 
 - If you leave it out: `0.2`
 - Value: a number from 0 to below 1
-- Has an effect only with [`LSTM_TUNE`](#lstm_tune) = `"never"`
+- Used when [`LSTM_TUNE`](#lstm_tune) is `"never"`, or when [`LSTM_SEARCH_SPACE`](#lstm_search_space) leaves out `dropout`
+- See also: [`LSTM_TUNE`](#lstm_tune), [`LSTM_SEARCH_SPACE`](#lstm_search_space)
 
 ### LSTM_LR
 
@@ -705,15 +835,17 @@ when you start from `A1` and do not name the setting.
 
 - If you leave it out: `0.001`
 - Value: a number above 0
-- Has an effect only with [`LSTM_TUNE`](#lstm_tune) = `"never"`
+- Used when [`LSTM_TUNE`](#lstm_tune) is `"never"`, or when [`LSTM_SEARCH_SPACE`](#lstm_search_space) leaves out `lr`
+- See also: [`LSTM_TUNE`](#lstm_tune), [`LSTM_SEARCH_SPACE`](#lstm_search_space)
 
 ### LSTM_BATCH_SIZE
 
-**How many training days go into one step.** Larger is faster; smaller adjusts the network more often.
+**How many training days go into one step. Larger is faster; smaller adjusts the network more often.**
 
 - If you leave it out: `32`
 - Value: a whole number from 1
-- Has an effect only with [`LSTM_TUNE`](#lstm_tune) = `"never"`
+- Used when [`LSTM_TUNE`](#lstm_tune) is `"never"`, or when [`LSTM_SEARCH_SPACE`](#lstm_search_space) leaves out `batch_size`
+- See also: [`LSTM_TUNE`](#lstm_tune), [`LSTM_SEARCH_SPACE`](#lstm_search_space)
 
 ### LSTM_MAX_EPOCHS
 
@@ -762,13 +894,13 @@ when you start from `A1` and do not name the setting.
 **Where the networks are computed.** The device changes the numbers slightly, so use one for all runs you compare.
 
 - If you leave it out: `"cpu"`
-- `None`: A graphics unit if there is one, otherwise the processor.
+- `None`: A graphics unit if there is one, otherwise the processor: another computer can give other numbers.
 
 | Options | Meaning |
 |---|---|
-| `"cpu"` | The processor; results can be repeated exactly. |
-| `"mps"` | The graphics unit of a Mac. |
-| `"cuda"` | An NVIDIA graphics card. |
+| `"cpu"` | The processor. A repeated run gives identical numbers. |
+| `"mps"` | The graphics unit of a Mac. Identical repetition is not guaranteed. |
+| `"cuda"` | An NVIDIA graphics card. Identical repetition is not guaranteed. |
 
 ## Tests and tables
 
@@ -845,7 +977,7 @@ when you start from `A1` and do not name the setting.
 
 ### RANDOM_SEED
 
-**The starting point of the random numbers.** The same seed gives the same results. It is used by the LSTM models and the bootstraps; XGB always uses 42.
+**The one seed of everything random.** It is used by the hyperparameter searches, XGB, LSTM, and the bootstraps and simulations in the tests. The same settings with the same seed give identical numbers, also with another `PARALLEL_JOBS`. GARCH has no randomness. With 42, two places keep the seed of their own they had in article A1, so that its results stay the same: the fit of XGB after a search, and the Anderson-Darling test of the GARCH residuals.
 
 - If you leave it out: `42`
 - Value: a whole number from 0
@@ -933,18 +1065,29 @@ c = settings(A1,
     XGB_TUNE="first",  # or "never", "always"
     XGB_N_TRIALS=50,
     XGB_OPTUNA_JOBS=1,
+    XGB_SEARCH_SPACE={"n_estimators": (50, 500), "max_depth": (2, 7),
+                      "learning_rate": (0.01, 0.3), "subsample": (0.5, 1.0),
+                      "colsample_bytree": (0.5, 1.0), "min_child_weight": (1, 20),
+                      "reg_alpha": (0.0001, 10.0), "reg_lambda": (0.0001, 10.0)},
     XGB_PARAMS=None,
     # HYBRID_N_LAGS=...,  # follows ML_N_LAGS
     HYBRID_USE_RETURNS=True,  # or False
     HYBRID_TUNE="first",  # or "never", "always"
     HYBRID_N_TRIALS=50,
     HYBRID_OPTUNA_JOBS=1,
+    HYBRID_SEARCH_SPACE={"n_estimators": (50, 500), "max_depth": (2, 7),
+                         "learning_rate": (0.01, 0.3), "subsample": (0.5, 1.0),
+                         "colsample_bytree": (0.5, 1.0), "min_child_weight": (1, 20),
+                         "reg_alpha": (0.0001, 10.0), "reg_lambda": (0.0001, 10.0)},
     HYBRID_PARAMS=None,
 
     # Machine learning: LSTM
     # LSTM_LOOKBACK=...,  # follows ML_N_LAGS
     LSTM_TUNE="first",  # or "never", "always"
     LSTM_N_TRIALS=20,
+    LSTM_SEARCH_SPACE={"hidden_size": [16, 32, 64], "num_layers": [1, 2],
+                       "dropout": (0.0, 0.4), "lr": (0.0001, 0.01),
+                       "batch_size": [32, 64, 128]},
     LSTM_HIDDEN_SIZE=32,
     LSTM_NUM_LAYERS=1,
     LSTM_DROPOUT=0.2,

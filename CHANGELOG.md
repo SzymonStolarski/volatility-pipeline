@@ -10,8 +10,14 @@ of every folder.
 - `SETTINGS.md`: how to set up a new scenario, and every setting with its options. Its
   reference part and `explain()` are made from `volatility_pipeline/experiment/reference.py`.
 - `settings()` also refuses numbers and dates that cannot work, GARCH models that do not exist,
-  values that would be ignored (`XGB_PARAMS` with tuning on), and a test period that is longer
-  than the prices.
+  values that would be ignored (`LSTM_HIDDEN_SIZE` while the search chooses it), and a test
+  period that is longer than the prices.
+- Hyperparameters: `XGB_SEARCH_SPACE`, `HYBRID_SEARCH_SPACE` and `LSTM_SEARCH_SPACE` set what
+  Optuna searches; what is not searched has a fixed value. `XGB_PARAMS` now changes only the
+  values it names, instead of replacing the whole set.
+- `RANDOM_SEED` now also reaches XGB and the Anderson-Darling test of the residuals. With 42
+  both work as in article A1. Searches with several trials at once are refused, because they
+  cannot be repeated exactly.
 
 ## December 2026 — runs from settings (no result changes)
 

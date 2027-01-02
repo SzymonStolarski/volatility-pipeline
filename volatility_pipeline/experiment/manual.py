@@ -13,12 +13,14 @@ import textwrap
 from typing import Mapping
 
 from ..data import repo_root
+from ..models import LSTM_HYPERPARAMETERS
 from .reference import REFERENCE, TOPICS, Setting, _is_number
 from .settings import A1, FOLLOWS, RUN_SETTINGS, unknown_setting
 
 MANUAL = "SETTINGS.md"
 _START = "<!-- reference:start (written by update_manual, from volatility_pipeline/experiment/reference.py) -->"
 _END = "<!-- reference:end -->"
+_CHOICES = {name for name, h in LSTM_HYPERPARAMETERS.items() if h.choices}
 _START_VALUES = {**A1, **RUN_SETTINGS}
 
 
@@ -27,6 +29,10 @@ def _code(value) -> str:
     def item(v):
         if isinstance(v, str):
             return '"' + v.replace('"', '\\"') + '"'
+        if isinstance(v, Mapping):
+            return "{" + ", ".join(f"{item(k)}: " + (_code(x) if k not in _CHOICES else
+                                                    f"[{', '.join(map(item, x))}]")
+                                   for k, x in v.items()) + "}"
         return f"({', '.join(map(item, v))})" if isinstance(v, tuple) else repr(v)
     is_list = isinstance(value, tuple) and not (value and _is_number(value[0]))
     return f"[{', '.join(map(item, value))}]" if is_list else item(value)
@@ -89,13 +95,14 @@ def _one(name: str, c: Mapping | None) -> str:
     lines = [name, wrap(s.what), *([wrap(s.more)] if s.more else []), ""]
     if c is not None:
         lines += [f"  In this scenario:  {_code(c[name])}"]
-    lines += [f"  If you leave it out:  {_unset(name)}"]
-    lines += [f"  {line}" for line in _notes(s)]
+    lines += [textwrap.fill(line, 110, initial_indent="  ", subsequent_indent="    ")
+              for line in (f"If you leave it out:  {_unset(name)}", *_notes(s))]
     for title, options in _option_lists(s):
         lines += ["", f"  {title}:"]
-        width = max(len(_code(v)) for v in options)
+        shown = {v: v if s.entries else _code(v) for v in options}
+        width = max(map(len, shown.values()))
         for value, meaning in options.items():
-            first = f"    {_code(value):<{width}}  "
+            first = f"    {shown[value]:<{width}}  "
             lines.append(textwrap.fill(meaning, 110, initial_indent=first,
                                        subsequent_indent=" " * len(first)))
     return "\n".join(lines)
@@ -105,6 +112,8 @@ def _option_lists(s: Setting) -> list[tuple[str, Mapping]]:
     """(title, {value: meaning}) for each list of options to show."""
     if s.parts:
         return [(part.capitalize(), options) for part, options in s.parts.items()]
+    if s.entries:
+        return [("Hyperparameter", s.entries)]
     return [("A list of these" if s.many else "Options", s.options)] if s.options else []
 
 
@@ -121,6 +130,9 @@ def _notes(s: Setting, link=str, code=str, text=str) -> list[str]:
     if s.only_with:
         other, value = s.only_with
         out.append(f"Has an effect only with {link(other)} = {code(_code(value))}")
+    if s.hyperparameter:
+        out.append(f"Used when {link(s.fixes + '_TUNE')} is {code(_code('never'))}, or when "
+                   f"{link(s.fixes + '_SEARCH_SPACE')} leaves out {code(s.hyperparameter)}")
     if s.related:
         out.append("See also: " + ", ".join(map(link, s.related)))
     return out
@@ -165,7 +177,7 @@ def _reference() -> str:
                     out.append(f"- {title}: the same as for {link(first)}")
                 else:
                     tables += ["", f"| {title} | Meaning |", "|---|---|"]
-                    tables += [f"| {code(_code(v))} | {_marked(meaning)} |" for v, meaning in options.items()]
+                    tables += [f"| {code(v if s.entries else _code(v))} | {_marked(meaning)} |" for v, meaning in options.items()]
             out += tables
     return "\n".join(out)
 
@@ -184,7 +196,9 @@ def _template() -> str:
             comment = (f"  # or {len(others)} others, see {name}" if len(others) > 3 else
                        f"  # or {', '.join(others)}" if others else "")
             # Lines break between the entries of a list, not inside one.
-            text = f"{name}={_code(value)},".replace(", ", ",\0").replace("),\0(", "), (")
+            text = f"{name}={_code(value)},".replace(" ", "\0")
+            for end in ("),", "],"):
+                text = text.replace(end + "\0", end + " ")
             text = textwrap.wrap(text, 92, break_on_hyphens=False, initial_indent="    ",
                                  subsequent_indent=" " * (len(name) + 6))
             lines += [*text[:-1], text[-1] + comment]
