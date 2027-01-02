@@ -9,7 +9,9 @@ from __future__ import annotations
 import pandas as pd
 
 from ..evaluation.saved_runs import MARKET_NAMES
+from ..models import LSTM_HYPERPARAMETERS, XGB_HYPERPARAMETERS
 from .models import GROUP_COLOURS, garch_name, group_of, model_names
+from .settings import A1
 
 
 def _garch_inputs(c) -> str:
@@ -26,6 +28,28 @@ def _garch_inputs(c) -> str:
             + (f", also {', '.join(extra)}" if extra else ""))
 
 
+def _range(name: str, values) -> str:
+    h = {**XGB_HYPERPARAMETERS, **LSTM_HYPERPARAMETERS}[name]
+    return "/".join(map(str, values)) if h.choices else f"{values[0]} to {values[1]}"
+
+
+def _tuning(c, prefix: str) -> str:
+    """How the hyperparameters are set; ranges and values only where they are not A1's."""
+    trials = c[f"{prefix}_N_TRIALS"]
+    text = {"never": "none", "first": f"once, {trials} trials",
+            "always": f"every time, {trials} trials"}[c[f"{prefix}_TUNE"]]
+    space = {} if c[f"{prefix}_TUNE"] == "never" else c[f"{prefix}_SEARCH_SPACE"]
+    if space and space != A1[f"{prefix}_SEARCH_SPACE"]:
+        text += "; searches " + ", ".join(f"{h} {_range(h, values)}" for h, values in space.items())
+    fixed = (c[f"{prefix}_PARAMS"] or {}) if prefix.startswith("XGB") else {
+        h: c[f"{prefix}_{h.upper()}"] for h in LSTM_HYPERPARAMETERS
+        if c[f"{prefix}_{h.upper()}"] != A1[f"{prefix}_{h.upper()}"]}
+    fixed = {h: value for h, value in fixed.items() if h not in space}
+    if fixed:
+        text += "; fixed " + ", ".join(f"{h} {value}" for h, value in fixed.items())
+    return text
+
+
 def _description(c, name: str) -> dict:
     group = group_of(name)
     out = {"group": group, "inputs": "", "learns to forecast": "", "tuning": ""}
@@ -39,17 +63,15 @@ def _description(c, name: str) -> dict:
         out["inputs"] = "mean of " + _garch_inputs(c)
     elif "XGB" in group or "LSTM" in group:
         lstm = "LSTM" in group
-        prefix = "LSTM" if lstm else "XGB" if group == "Standalone XGB" else "HYBRID"
-        lags = c["LSTM_LOOKBACK"] if lstm else c[f"{prefix}_N_LAGS"]
+        prefix = ("LSTM" if lstm else "XGB") + ("_STANDALONE" if "Standalone" in group else "_HYBRID")
+        lags = c[f"{prefix}_LOOKBACK" if lstm else f"{prefix}_N_LAGS"]
         out["inputs"] = f"{lags} days of returns and their squares"
         if "Combiner" in group:
             out["inputs"] += " + " + _garch_inputs(c)
         elif "Hybrid" in group:
             out["inputs"] += " + " + name.split("-", 1)[1].rsplit("-", 1)[0]
         out["learns to forecast"] = c["ML_TARGET_PROXY"] or c["VARIANCE_PROXY"]
-        trials = c[f"{prefix}_N_TRIALS"]
-        out["tuning"] = {"never": "none", "first": f"once, {trials} trials",
-                         "always": f"every time, {trials} trials"}[c[f"{prefix}_TUNE"]]
+        out["tuning"] = _tuning(c, prefix)
     return out
 
 

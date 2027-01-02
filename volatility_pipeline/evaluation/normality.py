@@ -462,6 +462,10 @@ def _anderson_darling_uniform(u: np.ndarray) -> float:
     return float(_anderson_darling_uniform_rows(np.asarray(u, dtype=float)[None, :])[0])
 
 
+#: Seed of the simulated Anderson-Darling distribution in article A1.
+AD_SEED = 20261001
+
+
 @lru_cache(maxsize=32)
 def _ad_uniform_null(n: int, n_mc: int, seed: int) -> np.ndarray:
     """
@@ -482,7 +486,7 @@ def _ad_uniform_null(n: int, n_mc: int, seed: int) -> np.ndarray:
     return out
 
 
-def anderson_darling_uniform_test(u, n_mc: int = 10_000, seed: int = 20261001) -> dict:
+def anderson_darling_uniform_test(u, n_mc: int = 10_000, seed: int = AD_SEED) -> dict:
     """
     The main PIT test: Anderson-Darling against U(0, 1), with a Monte Carlo
     p-value.
@@ -531,6 +535,7 @@ def uniformity_block_bootstrap(
     block_size: int | None = None,
     seed: int | None = 42,
     n_mc: int = 10_000,
+    ad_seed: int = AD_SEED,
 ) -> dict:
     """
     Test probability-integral-transform values for uniformity on (0, 1), with a
@@ -577,7 +582,7 @@ def uniformity_block_bootstrap(
         d_boot[b] = np.max(np.abs(f_b - f_orig))
 
     p_block = float((np.sum(d_boot >= d_obs) + 1) / (n_boot + 1))
-    ad = anderson_darling_uniform_test(u, n_mc=n_mc)
+    ad = anderson_darling_uniform_test(u, n_mc=n_mc, seed=ad_seed)
 
     return {
         "n": int(T),
@@ -703,6 +708,7 @@ def residual_diagnostics_table(
     n_boot: int = 1000,
     block_size: int | None = None,
     seed: int | None = 42,
+    ad_seed: int = AD_SEED,
 ) -> pd.DataFrame:
     """
     One-row-per-model summary across a set of fitted conditional-variance models
@@ -771,7 +777,7 @@ def residual_diagnostics_table(
         pit_fn = getattr(m, "pit", None)
         if callable(pit_fn):
             uni = uniformity_block_bootstrap(
-                pit_fn(), n_boot=n_boot, block_size=block_size, seed=seed
+                pit_fn(), n_boot=n_boot, block_size=block_size, seed=seed, ad_seed=ad_seed
             )
             row["PIT AD"] = uni["ad_stat"]
             row["PIT AD p"] = uni["ad_pval"]

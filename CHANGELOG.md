@@ -5,6 +5,25 @@ commit, what changed, and why. The last section states which experiment folders
 these changes invalidate or supersede; `experiments/README.md` keeps the status
 of every folder.
 
+## January 2027 — settings manual (no result changes)
+
+- `SETTINGS.md`: how to set up a new scenario, and every setting with its options. Its
+  reference part and `explain()` are made from `volatility_pipeline/experiment/reference.py`.
+- `settings()` also refuses numbers and dates that cannot work, GARCH models that do not exist,
+  values that would be ignored (a network size while the search chooses it), and a test period
+  that is longer than the prices.
+- Clearer names: `XGB_...` is now `XGB_STANDALONE_...`, and `HYBRID_...`, which was only about
+  XGB, is `XGB_HYBRID_...`. `LSTM_...` is split into `LSTM_STANDALONE_...` and
+  `LSTM_HYBRID_...`. The hybrids and combiners follow the standalone models unless they are set
+  themselves. `A1_main.ipynb` and the saved runs keep the old names; `RENAMED` in
+  `volatility_pipeline/experiment/settings.py` links them, also for the A1 guard.
+- Hyperparameters: `..._SEARCH_SPACE` sets what Optuna searches; what is not searched has a
+  fixed value. `..._PARAMS` of XGB now changes only the values it names, instead of replacing
+  the whole set.
+- `RANDOM_SEED` now also reaches XGB and the Anderson-Darling test of the residuals. With 42
+  both work as in article A1. Searches with several trials at once are refused, because they
+  cannot be repeated exactly.
+
 ## December 2026 — runs from settings (no result changes)
 
 - `volatility_pipeline/experiment/`: article A1's settings (`A1`), and `run_experiment`,

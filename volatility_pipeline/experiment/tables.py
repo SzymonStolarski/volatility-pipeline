@@ -18,7 +18,9 @@ from ..evaluation import (
 from ..models import (
     RealizedGARCH, asymmetry_summary, make_garch, param_matrix, pvalue_matrix,
 )
+from ..evaluation.normality import AD_SEED
 from .models import garch_name
+from .settings import seed
 
 
 def data_tables(c: Mapping, data: PreparedSeries) -> dict[str, pd.DataFrame]:
@@ -61,7 +63,8 @@ def insample_tables(c: Mapping, data: PreparedSeries, names: list[str]) -> dict[
             "garch_pvalues": pvalue_matrix(garch, decimals=4),
             "asymmetry": asymmetry_summary(garch, alpha=0.05),
             "residual_diagnostics": residual_diagnostics_table(
-                garch, lb_lag=20, n_boot=c["N_BOOT"], seed=c["RANDOM_SEED"]),
+                garch, lb_lag=20, n_boot=c["N_BOOT"], seed=c["RANDOM_SEED"],
+                ad_seed=seed(c, in_a1=AD_SEED)),
         }
 
     rows = {}

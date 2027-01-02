@@ -50,6 +50,9 @@ written for older versions of the package, and some no longer run with today's.
 
 ## Starting a run
 
+`SETTINGS.md` in the repository root explains how to set up a new scenario, with examples, and
+describes every setting and its options.
+
 `A2_main.ipynb` in the repository root runs setups that are written as differences from
 A1. The same from any notebook, or from a script with the call below
 `if __name__ == "__main__":`
@@ -64,7 +67,7 @@ run = run_experiment(c)           # the same object as load_run gives
 
 | To change | Do this |
 |---|---|
-| a setting of one run | name it in `settings(A1, ...)`; all names are in `volatility_pipeline/experiment/settings.py` |
+| a setting of one run | name it in `settings(A1, ...)`; `SETTINGS.md` explains all of them, and so does `explain()` in a notebook |
 | which models run | `MODELS=["GARCH-NORMAL", "XGB-Standalone"]`; `model_names(c)` lists them |
 | the test period, for a try-out | `TEST_END="2022-08-31"` |
 | where it is saved | `EXPORT_ROOT="experiments/<article>/results"`; without it, `results/` |
@@ -83,7 +86,7 @@ article's runs.
 ### Changing which models exist
 
 "All models" are those that `build_models` in `volatility_pipeline/experiment/models.py`
-lists from the settings `GARCH_SPECS`, `REALIZED_GARCH_SPECS`, `HYBRID_SPECS`,
+lists from the settings `GARCH_SPECS`, `REALIZED_GARCH_SPECS`, `XGB_HYBRID_SPECS`,
 `LSTM_HYBRID_SPECS`, `COMBINER_MODELS` and `GARCH_EW`, plus XGB and LSTM on their own.
 
 - **Another variant of an existing model:** only a setting, e.g.
@@ -92,7 +95,8 @@ lists from the settings `GARCH_SPECS`, `REALIZED_GARCH_SPECS`, `HYBRID_SPECS`,
 - **A new model:**
   1. a class in `volatility_pipeline/models/` with `fit(returns, target=None)`,
      `update(returns)` and `forecast_variance(horizon)`, imported in its `__init__.py`;
-  2. a setting for it in `A1` in `settings.py`, switched off (`None` or `False`);
+  2. a setting for it in `A1` in `settings.py`, switched off (`None` or `False`), and its
+     description in `reference.py`, followed by `update_manual()`;
   3. in `experiment/models.py`: a line in `build_models`, a group in `group_of` and a
      colour in `GROUP_COLOURS`.
 - **Changing how a model works** changes A1 too, unless the new behaviour is a setting

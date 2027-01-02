@@ -7,7 +7,7 @@ import torch.nn as nn
 from sklearn.preprocessing import RobustScaler
 
 from .garch_models import GARCHInputs, GARCHModel
-from .tuning import TuningCache, chrono_split, resolve_hyperparameters, validate_tune
+from .tuning import Hyperparameter, TuningCache, chrono_split, resolve_hyperparameters, validate_tune
 from .targets import (
     _EPS,
     log_variance_target,
@@ -220,6 +220,26 @@ LSTM_SEARCH_SPACE: dict = {
     "batch_size":  [32, 64, 128],
 }
 
+#: The same hyperparameters described, in the order Optuna draws them.
+LSTM_HYPERPARAMETERS: dict[str, Hyperparameter] = {
+    "hidden_size": Hyperparameter(
+        "The size of the network: units per layer.",
+        "a whole number from 1", lambda v: v >= 1, whole=True, choices=True),
+    "num_layers": Hyperparameter(
+        "The number of LSTM layers.",
+        "a whole number from 1", lambda v: v >= 1, whole=True, choices=True),
+    "dropout": Hyperparameter(
+        "The share of units switched off at random in training, against overfitting.",
+        "a number from 0 to below 1", lambda v: 0 <= v < 1),
+    "lr": Hyperparameter(
+        "The learning rate: how large the steps of the training are.",
+        "a number above 0", lambda v: v > 0, log=True),
+    "batch_size": Hyperparameter(
+        "How many training days go into one step. Larger is faster; smaller adjusts the "
+        "network more often.",
+        "a whole number from 1", lambda v: v >= 1, whole=True, choices=True),
+}
+
 #: Hyperparameters the search may set. Everything else is fixed by construction.
 LSTM_TUNABLE: tuple[str, ...] = tuple(LSTM_SEARCH_SPACE)
 
@@ -239,6 +259,7 @@ def _optuna_tune_lstm(
     val_fraction: float,
     device: torch.device,
     search_space: dict | None = None,
+    fixed: dict | None = None,
     n_jobs: int = 1,
 ) -> dict:
     """
@@ -259,6 +280,9 @@ def _optuna_tune_lstm(
     FIXED lookback (the hybrid builds them differently: it carries the GARCH
     forecast as an extra channel). The lookback is not searched, so the
     sequences are the same for every trial.
+
+    Returns the best values of the hyperparameters in `search_space`. What it leaves out
+    keeps its value in `fixed`.
     """
     import optuna
     optuna.logging.set_verbosity(optuna.logging.WARNING)
@@ -284,13 +308,8 @@ def _optuna_tune_lstm(
     y_tr, y_val = y[:split], y[split:]
 
     def objective(trial) -> float:
-        hp = {
-            "hidden_size": trial.suggest_categorical("hidden_size", space["hidden_size"]),
-            "num_layers":  trial.suggest_categorical("num_layers", space["num_layers"]),
-            "dropout":     trial.suggest_float("dropout", *space["dropout"]),
-            "lr":          trial.suggest_float("lr", *space["lr"], log=True),
-            "batch_size":  trial.suggest_categorical("batch_size", space["batch_size"]),
-        }
+        hp = {**(fixed or {}), **{name: h.suggest(trial, name, space[name])
+                                  for name, h in LSTM_HYPERPARAMETERS.items() if name in space}}
         net = _fit_network(
             X_tr, y_tr, n_features=X.shape[-1],
             hidden_size=hp["hidden_size"], num_layers=hp["num_layers"],
@@ -315,8 +334,8 @@ class _TunableLSTM:
     The resolved hyperparameters (LSTM_TUNABLE) are written back onto the
     instance in fit(), so every later use of self.hidden_size and the rest picks
     them up without any further threading. Constructor values of those are
-    therefore the DEFAULTS and the starting point, not necessarily the values a
-    fitted model ran with; read them back off the fitted instance, or off
+    therefore the values used without a search, or for what the search space leaves
+    out, not necessarily the values a fitted model ran with; read them back off the fitted instance, or off
     `.tuning_cache`. The lookback is never among them: it is the information set
     (lagged returns and lagged squared returns) and stays at the constructor
     value whatever the tuning cadence.
@@ -363,6 +382,7 @@ class _TunableLSTM:
                 n_trials=self.n_trials, seed=self.seed,
                 max_epochs=self.max_epochs, patience=self.patience,
                 val_fraction=self.val_fraction, device=self.device,
+                search_space=self.search_space, fixed=self._default_hp(),
             ),
             self._default_hp(),
         )
@@ -406,6 +426,7 @@ class LSTMVolatilityModel(_TunableLSTM):
         tune: str = "never",
         tuning_cache: TuningCache | None = None,
         n_trials: int = 20,
+        search_space: dict | None = None,
         winsor_limits: tuple[float, float] = (0.01, 0.01),
         target_floor_q: float | None = None,
         retransform: str = "smearing",
@@ -429,6 +450,7 @@ class LSTMVolatilityModel(_TunableLSTM):
         self.tune          = validate_tune(tune)
         self.tuning_cache  = tuning_cache
         self.n_trials      = n_trials
+        self.search_space  = search_space       # None: LSTM_SEARCH_SPACE
         self.winsor_limits = winsor_limits
         # Lower-tail floor of the log target. None keeps the historical
         # behaviour (winsor_limits[0]); 0.0 defers to a floor already applied
@@ -587,6 +609,7 @@ class LSTMHybridModel(_TunableLSTM):
         tune: str = "never",
         tuning_cache: TuningCache | None = None,
         n_trials: int = 20,
+        search_space: dict | None = None,
         winsor_limits: tuple[float, float] = (0.01, 0.01),
         target_floor_q: float | None = None,
         retransform: str = "smearing",
@@ -627,6 +650,7 @@ class LSTMHybridModel(_TunableLSTM):
         self.tune             = validate_tune(tune)
         self.tuning_cache     = tuning_cache
         self.n_trials         = n_trials
+        self.search_space     = search_space
         self.winsor_limits    = winsor_limits
         self.target_floor_q   = target_floor_q   # see LSTMVolatilityModel
         self.seed             = seed
