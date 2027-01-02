@@ -67,7 +67,7 @@ run = run_experiment(c)           # the same object as load_run gives
 
 | To change | Do this |
 |---|---|
-| a setting of one run | name it in `settings(A1, ...)`; all names are in `SETTINGS.md` explains them, `explain()` in a notebook too |
+| a setting of one run | name it in `settings(A1, ...)`; `SETTINGS.md` explains all of them, and so does `explain()` in a notebook |
 | which models run | `MODELS=["GARCH-NORMAL", "XGB-Standalone"]`; `model_names(c)` lists them |
 | the test period, for a try-out | `TEST_END="2022-08-31"` |
 | where it is saved | `EXPORT_ROOT="experiments/<article>/results"`; without it, `results/` |
